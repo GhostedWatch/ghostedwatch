@@ -7,6 +7,7 @@ import { beginCheck, endCheck, errorText, logEvent, note } from './src/diaglog'
 import {
     getOptions,
     addOwnItem,
+    isFreshOwnReport,
     removeOtherItem,
     setWatchComments,
     getOtherItems,
@@ -37,6 +38,16 @@ const WIN_TABS = WIN_TAB_PATTERNS
 const dlog = (...args: unknown[]) => { if (__DEV__) console.log('[GhostedWatch bg]', ...args) }
 
 const NO_CHANGES: { removed: OtherItem[]; reapproved: OtherItem[] } = { removed: [], reapproved: [] }
+
+// One check soon after you post, however many reports a page sends meanwhile
+let checkPending: ReturnType<typeof setTimeout> | undefined
+function checkSoon(ms: number) {
+    if (checkPending) return
+    checkPending = setTimeout(() => {
+        checkPending = undefined
+        cycle()
+    }, ms)
+}
 
 let cycling = false
 async function cycle() {
@@ -339,9 +350,14 @@ api.runtime.onMessage.addListener((message: Message, _sender: chrome.runtime.Mes
     dlog('message received:', message.action)
     switch (message.action) {
         case 'watch-own':
+            if (!isFreshOwnReport(message.comment)) {
+                dlog('watch-own: dropped a report that is not a fresh post or comment')
+                sendResponse({ ok: false })
+                return false
+            }
             addOwnItem(message.comment).then(() => {
                 sendResponse({ ok: true })
-                setTimeout(cycle, 4000)
+                checkSoon(4000)
             })
             return true
         case 'watch-other':

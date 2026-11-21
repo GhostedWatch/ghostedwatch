@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { trimOwnItems, MAX_OWN, type OwnItem } from '../storage'
+import { trimOwnItems, MAX_OWN, isFreshOwnReport, OWN_REPORT_WINDOW_MS, type OwnItem } from '../storage'
 import { permalink } from '../common'
 
 const tracked = (id: number, created: number): OwnItem => ({
@@ -52,5 +52,38 @@ describe('permalink', () => {
         expect(permalink('examplePost2', 'examplePost2', 'post', 'https://scored.co')).toBe(
             'https://scored.co/p/examplePost2/',
         )
+    })
+})
+
+describe('isFreshOwnReport', () => {
+    const now = 1_800_000_000_000
+    const report = { id: 501, uuid: 'c501', type: 'comment' as const, created: now - 2000, title: '', text: 'what I typed' }
+
+    it('takes a post or comment reported as it is made', () => {
+        expect(isFreshOwnReport(report, now)).toBe(true)
+        expect(isFreshOwnReport({ ...report, type: 'post', title: 'A title' }, now)).toBe(true)
+    })
+
+    it('drops items dated ahead or long past, which a page script could use to push real ones out', () => {
+        expect(isFreshOwnReport({ ...report, created: now + OWN_REPORT_WINDOW_MS + 1 }, now)).toBe(false)
+        expect(isFreshOwnReport({ ...report, created: now - OWN_REPORT_WINDOW_MS - 1 }, now)).toBe(false)
+        expect(isFreshOwnReport({ ...report, created: 4_000_000_000_000 }, now)).toBe(false)
+    })
+
+    it('drops malformed reports', () => {
+        const bad: Record<string, unknown>[] = [
+            { id: 0 },
+            { id: -5 },
+            { id: 1.5 },
+            { id: '501' },
+            { uuid: '' },
+            { uuid: 'has space' },
+            { uuid: 'x'.repeat(41) },
+            { type: 'user' },
+            { created: '1800000000000' },
+            { title: 7 },
+            { text: 'x'.repeat(100_001) },
+        ]
+        for (const over of bad) expect(isFreshOwnReport({ ...report, ...over } as any, now)).toBe(false)
     })
 })

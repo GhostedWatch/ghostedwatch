@@ -26,12 +26,12 @@ test('posting a comment or a post saves its text, and the page session connects'
             return route.fulfill(json({
                 comments: [{
                     id: 501, uuid: 'c501', comment_parent_id: 0, parent_id: 1000, parent_uuid: 'Pp1',
-                    community: 'TheDonald', created: 1700000000000, raw_content: '', author: 'tester',
+                    community: 'TheDonald', created: Date.now(), raw_content: '', author: 'tester',
                 }],
             }))
         if (url.includes('/api/v2/action/create_post'))
             return route.fulfill(json({
-                posts: [{ id: 77, uuid: 'Pn77', title: 'My new post', community: 'TheDonald', created: 1700000001000, raw_content: 'post body', author: 'tester' }],
+                posts: [{ id: 77, uuid: 'Pn77', title: 'My new post', community: 'TheDonald', created: Date.now(), raw_content: 'post body', author: 'tester' }],
             }))
         return route.fulfill({ status: 404, body: '' })
     })

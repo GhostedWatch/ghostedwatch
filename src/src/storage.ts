@@ -227,6 +227,30 @@ export function updateOwnItems(fn: (map: Record<string, OwnItem>) => Record<stri
 }
 
 // Record a post or comment captured at post time (gives us its text/title up front).
+// A page reports your post or comment the moment you make it (inject.ts), so a real
+// report is fresh and well-formed. Any script on the page can send one too, and items
+// dated ahead would push your real ones out of the list (trimOwnItems keeps the newest
+// MAX_OWN), so a report that isn't is dropped.
+export const OWN_REPORT_WINDOW_MS = 60 * 60 * 1000
+export function isFreshOwnReport(
+    c: Pick<OwnItem, 'id' | 'uuid' | 'type' | 'created' | 'title' | 'text'>,
+    now = Date.now(),
+): boolean {
+    return (
+        Number.isSafeInteger(c.id) &&
+        c.id > 0 &&
+        typeof c.uuid === 'string' &&
+        /^[A-Za-z0-9_-]{1,40}$/.test(c.uuid) &&
+        (c.type === 'post' || c.type === 'comment') &&
+        typeof c.created === 'number' &&
+        Math.abs(now - c.created) <= OWN_REPORT_WINDOW_MS &&
+        typeof c.title === 'string' &&
+        c.title.length <= 1000 &&
+        typeof c.text === 'string' &&
+        c.text.length <= 100_000
+    )
+}
+
 export function addOwnItem(
     c: Pick<OwnItem, 'id' | 'uuid' | 'type' | 'title' | 'post_id' | 'post_uuid' | 'community' | 'created' | 'text'>,
 ): Promise<void> {
