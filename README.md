@@ -10,7 +10,7 @@ other users.
 
 From the [Chrome Web Store](https://chromewebstore.google.com/detail/ghostedwatch/efdcoockmbaphgmdjpcgdajnanpaiobn) or
 [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/ghostedwatch/). When a store
-doesn't offer it, or not its newest version yet, the
+doesn't offer it, the
 [latest release](https://github.com/GhostedWatch/ghostedwatch/releases/latest) has the same files
 the stores got: [firefox.xpi](https://github.com/GhostedWatch/ghostedwatch/releases/latest/download/firefox.xpi) and
 [chrome.zip](https://github.com/GhostedWatch/ghostedwatch/releases/latest/download/chrome.zip), links that always download the latest
@@ -173,7 +173,9 @@ yarn publish:firefox       # AMO: fresh prod build → source.zip (git archive o
 yarn publish:firefox:text  # only push STORE_DESCRIPTION.txt to the AMO listing
 yarn publish:release       # the version's GitHub release, once every store has
                            #   it and its commit is pushed (publish:all runs it
-                           #   last; --dry-run shows it without making it)
+                           #   last; --dry-run shows it without making it): a
+                           #   pre-release until every store serves the version,
+                           #   so run it again then to make it the latest
 yarn publish:log           # what went to which store, when, and what failed
 ```
 
@@ -182,7 +184,11 @@ The GitHub release, which [INSTALL.md](INSTALL.md) points to, holds the
 and `firefox.xpi`, the package Mozilla signed, downloaded from AMO once it's
 signed. It tags the commit the stores got, only once that commit is on GitHub:
 it never pushes. It runs `gh`, signed in to an account that can write to the
-repo.
+repo. Chrome may still be reviewing the version, or may refuse it, so the
+release is a pre-release until both stores serve the version: GitHub's latest
+release, which the install links download, is always one they both serve.
+`publish:all` ends by saying which store it waits for; once both serve it,
+`yarn publish:release` makes it the latest release.
 
 `preflight` (run by every publish command) is typecheck + unit tests + Chromium
 e2e against the dev build + the headless-Firefox live probe (`test:firefox`).
