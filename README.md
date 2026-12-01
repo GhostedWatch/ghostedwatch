@@ -6,6 +6,14 @@ It watches **your own** posts and comments and notifies you when one is removed 
 **shadow-removed**, and lets you see whether your content is being hidden from
 other users.
 
+## Install
+
+From the [Chrome Web Store](https://chromewebstore.google.com/detail/ghostedwatch/efdcoockmbaphgmdjpcgdajnanpaiobn) or
+[Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/ghostedwatch/). When a store
+doesn't offer it, or not its newest version yet, the
+[latest release](https://github.com/GhostedWatch/ghostedwatch/releases/latest) has the same files
+the stores got, and [INSTALL.md](INSTALL.md) has the steps.
+
 ## How it works
 
 Detection runs in the **background service worker**, so it keeps working with no
@@ -161,8 +169,18 @@ yarn publish:firefox       # AMO: fresh prod build → source.zip (git archive o
                            #   has the version, without waiting for approval) →
                            #   updates the store description through the AMO API.
 yarn publish:firefox:text  # only push STORE_DESCRIPTION.txt to the AMO listing
+yarn publish:release       # the version's GitHub release, once every store has
+                           #   it and its commit is pushed (publish:all runs it
+                           #   last; --dry-run shows it without making it)
 yarn publish:log           # what went to which store, when, and what failed
 ```
+
+The GitHub release, which [INSTALL.md](INSTALL.md) points to, holds the
+`chrome.zip` the Chrome Web Store took (kept in `release-files/`, gitignored)
+and `firefox.xpi`, the package Mozilla signed, downloaded from AMO once it's
+signed. It tags the commit the stores got, only once that commit is on GitHub:
+it never pushes. It runs `gh`, signed in to an account that can write to the
+repo.
 
 `preflight` (run by every publish command) is typecheck + unit tests + Chromium
 e2e against the dev build + the headless-Firefox live probe (`test:firefox`).

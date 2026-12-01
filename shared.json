@@ -5,6 +5,7 @@
       "showsReleaseNotes": false,
       "notesGlobal": "__CHANGELOG__",
       "versionLine": "version",
+      "githubRelease": "GhostedWatch/ghostedwatch",
       "checks": [{ "script": "preflight", "remember": false }],
       "notBuildInputs": [
         "tests", "scripts", "src/*__tests__*", "*.md", ".github", ".gitignore", ".env.example", "LICENSE",
