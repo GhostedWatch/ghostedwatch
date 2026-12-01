@@ -215,15 +215,10 @@ Dev builds go to `dist-*-dev/`, prod to `dist-*/` — and the publish scripts ea
 rebuild their production artifact right before uploading, so nothing stale (or
 dev) can end up in a store submission.
 
-Both flows refuse to run if `STORE_DESCRIPTION.txt` has no entry for the current
+Every publish refuses to run if `STORE_DESCRIPTION.txt` has no entry for the current
 manifest version. AMO requires human-readable source for webpack-bundled
 submissions — reviewers rebuild with the steps in **Develop** above (the Node
 version in `.nvmrc`, `yarn install`, `yarn build-firefox`).
-
-CI alternative: tag `v<version>` (must equal `src/manifest.json` version) and push —
-`release.yml` builds, publishes both stores (secrets: `CWS_*`, `AMO_JWT_*`), and
-attaches the zips to the GitHub release. Interactive steps are skipped in CI, so
-verify the Chrome listing description in the dashboard after a tagged release.
 
 ## Verified against live data (throwaway test account)
 
