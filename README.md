@@ -12,7 +12,9 @@ From the [Chrome Web Store](https://chromewebstore.google.com/detail/ghostedwatc
 [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/ghostedwatch/). When a store
 doesn't offer it, or not its newest version yet, the
 [latest release](https://github.com/GhostedWatch/ghostedwatch/releases/latest) has the same files
-the stores got, and [INSTALL.md](INSTALL.md) has the steps.
+the stores got: [firefox.xpi](https://github.com/GhostedWatch/ghostedwatch/releases/latest/download/firefox.xpi) and
+[chrome.zip](https://github.com/GhostedWatch/ghostedwatch/releases/latest/download/chrome.zip), links that always download the latest
+release's files. [INSTALL.md](INSTALL.md) has the steps.
 
 ## How it works
 
