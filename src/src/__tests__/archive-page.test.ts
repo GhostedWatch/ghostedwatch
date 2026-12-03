@@ -22,6 +22,7 @@ let stateAnswer: unknown = { ok: true, on: true }
 import {
     PageView,
     SEND_EVERY_MS,
+    ASK_PAUSE_MS,
     SLICE,
     threadComments,
     pageComment,
@@ -151,6 +152,22 @@ describe('a page view’s thread data', () => {
         expect(sent).toHaveLength(3)
     })
 
+    it('asks for copies at once, not with the save batch, and more found right after once the pause is out', async () => {
+        const view = newView()
+        view.receive({ kind: 'post', at: NOW, body: thread([live(1), removed(2), removed(3)]) })
+        await vi.advanceTimersByTimeAsync(10)
+        // copies kept in this browser show as the page loads: no wait for the save batch
+        expect(sent.map(m => m.action)).toEqual([ARCHIVE_SHOW])
+        view.receive({ kind: 'comment', at: NOW, body: JSON.stringify({ comments: [removed(4)] }) })
+        await vi.advanceTimersByTimeAsync(10)
+        expect(of(ARCHIVE_SHOW)).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(ASK_PAUSE_MS)
+        expect(of(ARCHIVE_SHOW).map(m => m.asks.map((a: { id: number }) => a.id))).toEqual([[2, 3], [4]])
+        expect(of(ARCHIVE_SAVE)).toEqual([])
+        await vi.advanceTimersByTimeAsync(SEND_EVERY_MS)
+        expect(of(ARCHIVE_SAVE).flatMap(m => m.comments.map((c: { id: number }) => c.id))).toEqual([1])
+    })
+
     it('keeps the copies the background answers with, and asks again in a minute about the rest', async () => {
         const copy = (id: number) => ({ id, author: 'someone', text: 'Kept', readAt: NOW - 1000, created: NOW - 5000, score: 3, edited: false })
         answer = msg =>
@@ -236,9 +253,14 @@ describe('a page view’s thread data', () => {
         const moving = newView()
         moving.receive({ kind: 'post', at: NOW, body: thread([live(1), removed(2)]) })
         await vi.advanceTimersByTimeAsync(10)
+        moving.receive({ kind: 'comment', at: NOW, body: JSON.stringify({ comments: [removed(3)] }) })
+        await vi.advanceTimersByTimeAsync(10)
         moving.stop()
-        // A tab that's leaving doesn't ask for copies it won't show
-        expect(sent.map(m => m.action)).toEqual([ARCHIVE_SAVE])
+        await vi.advanceTimersByTimeAsync(ASK_PAUSE_MS * 2)
+        // A tab that's leaving doesn't ask for copies it won't show: 3, found within the
+        // pause after the ask for 2, isn't asked about
+        expect(sent.map(m => m.action)).toEqual([ARCHIVE_SHOW, ARCHIVE_SAVE])
+        expect(of(ARCHIVE_SHOW).map(m => m.asks.map((a: { id: number }) => a.id))).toEqual([[2]])
         sent = []
         const off = newView()
         off.receive({ kind: 'post', at: NOW, body: thread([live(1)]) })

@@ -31,6 +31,10 @@ import {
 } from './archive-messages'
 
 export const SEND_EVERY_MS = 2000
+// Copies are asked for as soon as a read finds removed comments, apart from the save
+// batch: what this browser kept shows at once. Removed comments found within this long
+// of an ask wait out the rest of it, so a long thread's slices make a few asks.
+export const ASK_PAUSE_MS = 500
 const ASK_AGAIN_MS = 60 * 1000
 // Comments read in one idle slice
 export const SLICE = 200
@@ -100,8 +104,9 @@ const isShownCopy = (c: any): c is ShownCopy =>
     typeof c.edited === 'boolean'
 
 // One page view of one thread: the thread data it loaded, read in idle slices, and
-// what that says to keep, to ask copies of, and to drop. What's read goes to the
-// background every few seconds, and at once when the tab is hidden or moves on.
+// what that says to keep, to ask copies of, and to drop. Copies are asked for at once.
+// What to keep and drop goes to the background every few seconds, and at once when
+// the tab is hidden or moves on.
 export class PageView {
     stopped = false
     // Comments sent from this page view, and how many: at most MAX_PER_PAGE
@@ -114,6 +119,8 @@ export class PageView {
     private toAsk = new Map<number, Ask>()
     private asking = new Map<number, Ask>()
     private askAfter = 0
+    private askedAt = 0
+    private askTimer?: ReturnType<typeof setTimeout>
     // A removal by a source not on the list was seen, and whether that's been said
     private held = false
     private heldSaid = false
@@ -152,6 +159,7 @@ export class PageView {
                 const data = this.raw.shift()!
                 for (const c of threadComments(data.body) || []) this.queue.push({ c, seen: data.at })
             }
+            this.askSoon()
             this.sendSoon()
             this.readSoon()
         })
@@ -192,16 +200,15 @@ export class PageView {
 
     private sendSoon() {
         if (this.sendTimer || this.stopped) return
-        if (!this.toSave.length && !this.toDrop.size && !this.toAsk.size && !(this.held && !this.heldSaid)) return
+        if (!this.toSave.length && !this.toDrop.size) return
         this.sendTimer = setTimeout(() => {
             this.sendTimer = undefined
             this.flush()
         }, SEND_EVERY_MS)
     }
 
-    // Sends what's read: the comments to keep, the copies to drop, and, unless the
-    // tab is leaving, the removed comments to ask about
-    flush(ask = true) {
+    // Sends what's read: the comments to keep, and the copies to drop
+    flush() {
         if (this.stopped) return
         clearTimeout(this.sendTimer)
         this.sendTimer = undefined
@@ -211,21 +218,42 @@ export class PageView {
             ids.forEach(id => this.toDrop.delete(id))
             this.send({ action: ARCHIVE_DROP, post: this.post, ids })
         }
-        const sayHeld = this.held && !this.heldSaid
-        if (ask && Date.now() >= this.askAfter && (this.toAsk.size || sayHeld)) {
-            const ids = [...this.toAsk.keys()].slice(0, MAX_ASKED)
-            const asks = ids.map(id => {
-                const asked = this.toAsk.get(id)!
-                this.asking.set(id, asked)
-                this.toAsk.delete(id)
-                return { id, edited: asked.edited }
-            })
-            this.heldSaid ||= sayHeld
-            this.send({ action: ARCHIVE_SHOW, post: this.post, asks, ...(sayHeld && { held: true }) }).then(answer =>
-                this.answered(ids, answer),
-            )
-        }
-        this.sendSoon()
+    }
+
+    private get sayHeld() {
+        return this.held && !this.heldSaid
+    }
+
+    // Asks for the copies of the removed comments read: at once, unless an ask went
+    // within ASK_PAUSE_MS, or the background said to ask again later
+    private askSoon(): void {
+        if (this.askTimer || this.stopped || !(this.toAsk.size || this.sayHeld)) return
+        const wait = Math.max(this.askedAt + ASK_PAUSE_MS, this.askAfter) - Date.now()
+        if (wait <= 0) return this.ask()
+        this.askTimer = setTimeout(() => {
+            this.askTimer = undefined
+            this.ask()
+        }, wait)
+    }
+
+    private ask(): void {
+        if (this.stopped || !(this.toAsk.size || this.sayHeld)) return
+        if (Date.now() < this.askAfter) return this.askSoon()
+        const sayHeld = this.sayHeld
+        const ids = [...this.toAsk.keys()].slice(0, MAX_ASKED)
+        const asks = ids.map(id => {
+            const asked = this.toAsk.get(id)!
+            this.asking.set(id, asked)
+            this.toAsk.delete(id)
+            return { id, edited: asked.edited }
+        })
+        this.heldSaid ||= sayHeld
+        this.askedAt = Date.now()
+        this.send({ action: ARCHIVE_SHOW, post: this.post, asks, ...(sayHeld && { held: true }) }).then(answer =>
+            this.answered(ids, answer),
+        )
+        // More than one ask holds: the rest after the pause
+        this.askSoon()
     }
 
     private answered(ids: number[], answer: any) {
@@ -246,7 +274,7 @@ export class PageView {
         }
         if (later.length) {
             this.askAfter = Date.now() + ASK_AGAIN_MS
-            this.sendSoon()
+            this.askSoon()
         }
         if (shown) this.onCopies()
     }
@@ -258,13 +286,15 @@ export class PageView {
         if (any) this.onCopies()
     }
 
-    // Moving to another thread sends what was read; turning the archive off or
-    // clearing it drops that too
+    // Moving to another thread sends what was read to keep and drop, but asks for no
+    // copy it won't show; turning the archive off or clearing it drops that too
     stop(sendFirst = true) {
         if (this.stopped) return
-        if (sendFirst) this.flush(false)
+        if (sendFirst) this.flush()
         this.stopped = true
         clearTimeout(this.sendTimer)
+        clearTimeout(this.askTimer)
+        this.askTimer = undefined
         this.raw = []
         this.queue = []
         this.toSave = []
@@ -421,9 +451,9 @@ export function startArchivePage() {
     })
     onPagePass(placeCopies)
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') view?.flush(false)
+        if (document.visibilityState === 'hidden') view?.flush()
     })
-    window.addEventListener('pagehide', () => view?.flush(false))
+    window.addEventListener('pagehide', () => view?.flush())
 }
 
 export const _resetArchivePage = () => {
