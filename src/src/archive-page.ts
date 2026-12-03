@@ -2,7 +2,8 @@
 // the thread data the page itself loads. While the archive is on, each page view's
 // comments are read from it in idle time and kept through the background
 // (archive-background.ts), and a kept copy shows in place of the site's removal
-// notice (archive-copy.ts). Nothing is asked of the site. While it's off, the data
+// notice (archive-copy.ts), and stays when its author deletes the comment afterwards.
+// Nothing is asked of the site. While it's off, the data
 // is dropped unread. The background tells this script when the archive is turned on
 // or off or cleared, and when copies are dropped.
 import api, { extensionAlive } from './api'
@@ -19,11 +20,13 @@ import {
     ARCHIVE_DROP,
     ARCHIVE_CHANGED,
     ARCHIVE_DROPPED,
+    DELETED_SOURCE,
     MAX_SAVE_BATCH,
     MAX_ASKED,
     MAX_PER_PAGE,
     MAX_THREAD_BYTES,
     MAX_KEPT_TEXT,
+    SHOWN_SOURCES,
     verdictOf,
     type PageComment,
     type ShownCopy,
@@ -42,7 +45,10 @@ export const SLICE = 200
 // held until it does
 const MAX_PENDING = 4
 
+// What's asked of a comment: the removal's source, or DELETED_SOURCE
 type Ask = { edited: boolean; source: string }
+// A copy to show: the removal it's for, and whether its author deleted the comment since
+type Shown = { copy: ShownCopy; source: string; deleted?: boolean }
 export type ThreadData = { kind: 'post' | 'comment'; body: unknown; at: number }
 type Send = (msg: Record<string, unknown>) => Promise<any>
 
@@ -115,7 +121,7 @@ export class PageView {
     private raw: ThreadData[] = []
     private queue: Array<{ c: ThreadComment; seen: number }> = []
     private toSave: PageComment[] = []
-    // Removed comments, by id: to ask about, and asked about
+    // Removed comments, and ones their authors deleted, by id: to ask about, and asked about
     private toAsk = new Map<number, Ask>()
     private asking = new Map<number, Ask>()
     private askAfter = 0
@@ -126,7 +132,7 @@ export class PageView {
     private heldSaid = false
     private toDrop = new Set<number>()
     // The copies to show on this page, by comment
-    readonly copies = new Map<number, { copy: ShownCopy; source: string }>()
+    readonly copies = new Map<number, Shown>()
     private reading = false
     private sendTimer?: ReturnType<typeof setTimeout>
 
@@ -189,8 +195,25 @@ export class PageView {
             case 'held':
                 this.held = true
                 return
+            case 'deleted': {
+                // Its author deleted it. A copy that showed as removed is still that
+                // removal's: one shown here stays, in the deleted comment's place.
+                // Otherwise the background shows a copy only if one showed so before,
+                // and drops any other.
+                const shown = this.copies.get(id)
+                if (shown) {
+                    if (!shown.deleted) {
+                        this.copies.set(id, { ...shown, deleted: true })
+                        this.onCopies()
+                    }
+                    return
+                }
+                if (this.asking.get(id)?.source === DELETED_SOURCE) return
+                this.toAsk.set(id, { edited: c.is_edited === true, source: DELETED_SOURCE })
+                return
+            }
             case 'drop':
-                // Its author deleted it, or an edit emptied it: its copy goes
+                // An edit emptied it: its copy goes
                 this.toAsk.delete(id)
                 this.toDrop.add(id)
                 if (this.copies.delete(id)) this.onCopies()
@@ -244,12 +267,14 @@ export class PageView {
         if (this.stopped || !(this.toAsk.size || this.sayHeld)) return
         if (Date.now() < this.askAfter) return this.askSoon()
         const sayHeld = this.sayHeld
-        const ids = [...this.toAsk.keys()].slice(0, MAX_ASKED)
+        // Removals first: the minute's asks go to them before deleted comments
+        const deleted = (id: number) => Number(this.toAsk.get(id)!.source === DELETED_SOURCE)
+        const ids = [...this.toAsk.keys()].sort((a, b) => deleted(a) - deleted(b)).slice(0, MAX_ASKED)
         const asks = ids.map(id => {
             const asked = this.toAsk.get(id)!
             this.asking.set(id, asked)
             this.toAsk.delete(id)
-            return { id, edited: asked.edited }
+            return { id, edited: asked.edited, source: asked.source }
         })
         this.heldSaid ||= sayHeld
         this.askedAt = Date.now()
@@ -266,7 +291,11 @@ export class PageView {
         for (const copy of Array.isArray(answer?.copies) ? answer.copies : []) {
             const asked = isShownCopy(copy) && ids.includes(copy.id) ? this.asking.get(copy.id) : undefined
             if (!asked) continue
-            this.copies.set(copy.id, { copy, source: asked.source })
+            if (asked.source !== DELETED_SOURCE) this.copies.set(copy.id, { copy, source: asked.source })
+            // It showed as removed before its author deleted it: it shows on, for that removal
+            else if (SHOWN_SOURCES.includes(copy.removedBy as string)) {
+                this.copies.set(copy.id, { copy, source: copy.removedBy!, deleted: true })
+            } else continue
             shown = true
         }
         const later: number[] = Array.isArray(answer?.later) ? answer.later.map((a: { id?: unknown }) => a?.id) : []
@@ -371,23 +400,36 @@ function take(data: ThreadData) {
     view.receive(data)
 }
 
-// The site's notice in a comment's own body column: exactly its text for this
-// source. The body column is the child of the comment's block holding its own
-// permalink (highlight.ts), not the whole block, which holds its replies too.
-function noticeOf(id: number, source: string): Element | null {
+// A comment's own body column: the child of its block holding its own permalink
+// (highlight.ts), not the whole block, which holds its replies too. A block without
+// one, as a deleted comment's, falls back to its child marked "body".
+function bodyOf(id: number): Element | null {
     const block = document.getElementById(`comment-${id}`)
     if (!block || !/(^|\s)comment(\s|$)/.test(block.className)) return null
     const permalink = ownPermalink(block)
-    const body = (permalink && childContaining(block, permalink)) || block.querySelector<HTMLElement>(':scope > .body')
+    return (permalink && childContaining(block, permalink)) || block.querySelector<HTMLElement>(':scope > .body')
+}
+const withText = (body: Element, text: string) =>
+    Array.from(body.querySelectorAll('*')).find(el => (el.textContent || '').trim() === text) || null
+
+// The site's mark on a comment its author deleted: the site draws one only when it
+// has replies, with this in its author line in place of the name, and no words, notice
+// or links (the site's main bundle, read 12-03)
+const DELETED_MARK = 'deleted'
+
+// Where a copy goes in its comment's own body column: right after the site's notice,
+// exactly its text for the copy's source. A comment its author deleted since has no
+// notice: its copy goes right after its author line, the one with the site's mark.
+function anchorOf(id: number, entry: Shown): Element | null {
+    const body = bodyOf(id)
     if (!body) return null
-    const want = siteRemovalText(source, 'comment')
-    for (const el of Array.from(body.querySelectorAll('*'))) {
-        if ((el.textContent || '').trim() === want) return el
-    }
-    return null
+    if (!entry.deleted) return withText(body, siteRemovalText(entry.source, 'comment'))
+    const mark = withText(body, DELETED_MARK)
+    return mark && childContaining(body, mark)
 }
 
-// Each copy right after its comment's notice, and no copy anywhere else: run after
+// Each copy right after its anchor (its comment's notice, or a deleted comment's
+// author line), and no copy anywhere else: run after
 // each pass of the page observer (highlight.ts), and when copies change. A pass with
 // nothing to do changes nothing on the page.
 // The hosts this script made. One the site drew again from the page's markup has the
@@ -397,8 +439,8 @@ function noticeOf(id: number, source: string): Element | null {
 const madeHosts = new WeakSet<Element>()
 const isOtherBuilds = (el: Element | null, build: string) =>
     !!el && el.classList.contains(COPY_CLASS) && el.getAttribute(COPY_BY_ATTR) !== build
-const afterNotice = (notice: Element, build: string) => {
-    let next = notice.nextElementSibling
+const afterAnchor = (anchor: Element, build: string) => {
+    let next = anchor.nextElementSibling
     while (isOtherBuilds(next, build)) next = next!.nextElementSibling
     return next
 }
@@ -410,17 +452,17 @@ export function placeCopies() {
         if (host.getAttribute(COPY_BY_ATTR) !== build) return
         const id = Number(host.getAttribute(COPY_ATTR))
         const entry = copies?.get(id)
-        const notice = entry && !restoresComment(id) ? noticeOf(id, entry.source) : null
-        if (!madeHosts.has(host) || !notice || afterNotice(notice, build) !== host) host.remove()
+        const anchor = entry && !restoresComment(id) ? anchorOf(id, entry) : null
+        if (!madeHosts.has(host) || !anchor || afterAnchor(anchor, build) !== host) host.remove()
     })
     for (const [id, entry] of copies || []) {
         if (restoresComment(id)) continue
-        const notice = noticeOf(id, entry.source)
-        const next = notice && afterNotice(notice, build)
-        if (!notice || (next && madeHosts.has(next) && next.getAttribute(COPY_ATTR) === String(id))) continue
-        const host = copyHost(entry.copy, entry.source)
+        const anchor = anchorOf(id, entry)
+        const next = anchor && afterAnchor(anchor, build)
+        if (!anchor || (next && madeHosts.has(next) && next.getAttribute(COPY_ATTR) === String(id))) continue
+        const host = copyHost(entry.copy, entry.source, entry.deleted)
         madeHosts.add(host)
-        notice.after(host)
+        anchor.after(host)
     }
 }
 

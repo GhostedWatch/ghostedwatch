@@ -7,7 +7,7 @@
 // - threads, by post id, with each one's comment count and bytes, so pruning by
 //   size, the cap and the usage line add up those totals instead of reading
 //   every comment. Sizes are the records' JSON in UTF-8: approximate.
-import type { PageComment } from './archive-messages'
+import { DELETED_SOURCE, type PageComment } from './archive-messages'
 
 const DB_NAME = 'personal-archive'
 const COMMENTS = 'comments'
@@ -24,6 +24,11 @@ export interface KeptComment extends Omit<PageComment, 'seen'> {
     // When it was last read live or shown in place: what its age is counted from
     lastSeen: number
     bytes: number
+    // The removal its copy showed for, and when it last did: a copy that showed as
+    // removed stays, and shows, once its author deletes the comment. A live read since
+    // (a re-approval) ends it.
+    removedBy?: string
+    removedAt?: number
 }
 
 interface KeptThread {
@@ -35,11 +40,12 @@ interface KeptThread {
 }
 type ThreadChange = Pick<KeptThread, 'community' | 'lastVisit' | 'count' | 'bytes'>
 
-// A removed comment a page asks about: its id, and whether the site's data marks
-// it edited
+// A removed comment a page asks about: its id, whether the site's data marks it
+// edited, and the removal's source, or DELETED_SOURCE for one its author deleted
 export interface CopyAsk {
     id: number
     edited: boolean
+    source: string
 }
 
 const request = <T>(r: IDBRequest<T>): Promise<T> =>
@@ -168,7 +174,8 @@ const applyChanges = async (threads: IDBObjectStore, changes: Map<number, Thread
 
 // What a thread page loaded. A later read replaces the words, the score and the
 // edited mark, so an author's edits are respected, and keeps when it was first
-// seen. An earlier read arriving late changes only the times. A record never
+// seen. An earlier read arriving late changes only the times, and a copy that
+// showed as removed stays so unless read live after it last did. A record never
 // moves to another post, since a comment's post never changes. A thread keeps at
 // most threadCapBytes: past that, a new comment or longer words are left out, so
 // one page's data can't push every other thread out of the cap. Returns how many
@@ -207,6 +214,10 @@ export const keepComments = (comments: PageComment[], threadCapBytes = Infinity)
                 lastSeen: Math.max(was?.lastSeen ?? 0, seen),
                 bytes: 0,
             }
+            if (was?.removedBy && seen <= (was.removedAt ?? 0)) {
+                record.removedBy = was.removedBy
+                record.removedAt = was.removedAt
+            }
             record.bytes = sizeOf(record)
             const grows = record.bytes - (was?.bytes || 0)
             if (grows > 0 && threadCapBytes < Infinity && (await threadBytes(comment.post)) + grows > threadCapBytes) {
@@ -225,47 +236,56 @@ export const keepComments = (comments: PageComment[], threadCapBytes = Infinity)
         return kept
     })
 
-// The copies kept under this post of the removed comments a page asks about. A
-// copy saved unedited of a comment the data now marks edited is held back: its
-// author changed those words before the removal. Each shown copy's age then counts
-// from now, in a write of its own, so a full disk that refuses it still shows them.
+// The copies kept under this post of the comments a page asks about. A copy saved
+// unedited of a removed comment the data now marks edited is held back: its author
+// changed those words before the removal. Of a comment its author deleted, only a
+// copy that showed as removed shows, as it did. Each shown copy's age then counts
+// from now, and a removal's copy notes the removal, in a write of its own, so a full
+// disk that refuses it still shows them.
 export const showCopies = async (post: number, asks: CopyAsk[], now: number): Promise<KeptComment[]> => {
     const shown = await inTransaction('readonly', async store => {
-        const found: KeptComment[] = []
+        const found: Array<{ kept: KeptComment; source: string }> = []
         for (const ask of asks) {
             const kept: KeptComment | undefined = await request(store.get(ask.id))
             if (kept?.post !== post) continue
-            if (ask.edited && !kept.edited) continue
-            found.push(kept)
+            if (ask.source === DELETED_SOURCE ? !kept.removedBy : ask.edited && !kept.edited) continue
+            found.push({ kept, source: ask.source })
         }
         return found
     })
-    if (shown.length) await markShown(post, shown.map(kept => kept.id), now).catch(() => {})
-    return shown
+    if (shown.length) await markShown(post, shown, now).catch(() => {})
+    return shown.map(({ kept }) => kept)
 }
-const markShown = (post: number, ids: number[], now: number) =>
+const markShown = (post: number, shown: Array<{ kept: KeptComment; source: string }>, now: number) =>
     inTransaction('readwrite', async (store, threads) => {
-        for (const id of ids) {
+        for (const { kept: { id }, source } of shown) {
             const kept: KeptComment | undefined = await request(store.get(id))
-            if (kept?.post !== post || kept.lastSeen >= now) continue
-            kept.lastSeen = now
+            if (kept?.post !== post) continue
+            const removal = source !== DELETED_SOURCE
+            const noted = !removal || (kept.removedBy === source && (kept.removedAt ?? 0) >= now)
+            if (kept.lastSeen >= now && noted) continue
+            kept.lastSeen = Math.max(kept.lastSeen, now)
+            if (removal) {
+                kept.removedBy = source
+                kept.removedAt = Math.max(kept.removedAt ?? 0, now)
+            }
             store.put(kept)
         }
         await applyChanges(threads, new Map([[post, { community: '', lastVisit: now, count: 0, bytes: 0 }]]))
     })
 
-// Drops the copies kept under this post of the comments asked about. Returns how
-// many it dropped.
-export const dropCopies = (post: number, ids: number[]): Promise<number> =>
+// Drops the copies kept under this post of the comments asked about, but for comments
+// their authors deleted, not a copy that showed as removed. Returns the ids dropped.
+export const dropCopies = (post: number, ids: number[], deleted = false): Promise<number[]> =>
     inTransaction('readwrite', async (store, threads) => {
         const changes = new Map<number, ThreadChange>()
-        let dropped = 0
+        const dropped: number[] = []
         for (const id of ids) {
             const kept: KeptComment | undefined = await request(store.get(id))
-            if (kept?.post !== post) continue
+            if (kept?.post !== post || (deleted && kept.removedBy)) continue
             store.delete(id)
             addChange(changes, post, { count: -1, bytes: -kept.bytes })
-            dropped++
+            dropped.push(id)
         }
         await applyChanges(threads, changes)
         return dropped

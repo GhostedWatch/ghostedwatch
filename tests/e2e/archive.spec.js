@@ -3,6 +3,7 @@
 // and draws them in the site's comment blocks. Read once while they're live, then
 // again after a ban took one down and its author deleted another: the kept copy shows
 // right under the site's notice, labeled, and the deleted comment's copy is dropped.
+// A copy that showed for a ban stays, and shows, once its author deletes the comment.
 // Off (the default), nothing is kept and no database is made. And a 3,000-comment
 // thread costs the page about the same with the archive on as off.
 import { test, expect } from './fixtures.js'
@@ -47,11 +48,13 @@ const comment = (id, author, words, over = {}) => ({
     ...over,
 })
 const banned = c => ({ ...c, is_removed: true, removal_source: 'nuke', raw_content: '', content: '' })
-const deleted = c => ({ ...c, is_deleted: true, raw_content: '', content: '', author: 'deleted' })
+// As the site gives a deletion: the author blank, the source "deleted"
+const deleted = c => ({ ...c, is_deleted: true, removal_source: 'deleted', raw_content: '', content: '', author: '' })
 
 // The thread page: its script loads the comments once the page has loaded, as the
 // site's bundle does, and draws each in the site's block shape, a removed one with
-// the site's notice in place of its words
+// the site's notice in place of its words. A deleted one is drawn only when it has
+// replies, with "deleted" in its author line, and no vote, words, notice or links.
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>a thread</title></head><body>
 <div id="comments"></div>
 <script>
@@ -61,10 +64,13 @@ addEventListener('load', () => setTimeout(() => {
     xhr.onload = () => {
         const notices = { nuke: '${BAN_NOTICE}' }
         const html = JSON.parse(xhr.responseText).comments.map(c => {
-            const words = c.is_removed ? '<div>' + notices[c.removal_source] + '</div>' : c.is_deleted ? '' : '<div class="content">' + c.content + '</div>'
-            return '<div id="comment-' + c.id + '" class="comment"><div class="vote">&#9650;</div><div class="body">' +
-                '<a class="collapse">[-]</a><span class="author">' + c.author + ' ' + c.score + ' points 1 hour ago</span>' + words +
-                '<div class="actions"><a href="/p/${POST_UUID}/a-thread/c/' + c.uuid + '">permalink</a> <span>reply</span></div>' +
+            if (c.is_deleted && !c.child_ids.length) return ''
+            const vote = c.is_deleted ? '' : '<div class="vote">&#9650;</div>'
+            const who = c.is_deleted ? '<span class="gone">deleted</span>' : c.author
+            const words = c.is_deleted ? '' : c.is_removed ? '<div>' + notices[c.removal_source] + '</div>' : '<div class="content">' + c.content + '</div>'
+            const actions = c.is_deleted ? '' : '<div class="actions"><a href="/p/${POST_UUID}/a-thread/c/' + c.uuid + '">permalink</a> <span>reply</span></div>'
+            return '<div id="comment-' + c.id + '" class="comment">' + vote + '<div class="body">' +
+                '<a class="collapse">[-]</a><span class="author">' + who + ' ' + c.score + ' points 1 hour ago</span>' + words + actions +
                 '</div><div class="child"></div></div>'
         }).join('')
         document.getElementById('comments').innerHTML = html
@@ -125,14 +131,16 @@ async function copyOf(page, id) {
     if (!host) return null
     const texts = []
     const tags = []
+    let pillTitle
     const walk = n => {
         if (n.nodeName === 'STYLE') return
         if (n.nodeType === 3) texts.push(n.nodeValue)
         if (n.nodeType === 1) tags.push(n.nodeName)
+        if (attr(n, 'class') === 'pill') pillTitle = attr(n, 'title')
         for (const c of n.children || []) walk(c)
     }
     for (const shadow of host.shadowRoots || []) walk(shadow)
-    return { mode: host.shadowRoots?.[0]?.shadowRootType, text: texts.join(''), tags }
+    return { mode: host.shadowRoots?.[0]?.shadowRootType, text: texts.join(''), tags, pillTitle }
 }
 
 // Where each copy host sits: the text of the element right before it
@@ -267,6 +275,52 @@ test.describe('personal archive (offline)', () => {
         await options.getByRole('button', { name: 'Clear all' }).click()
         await expect(options.locator('.opt-archive-usage')).toHaveText('Nothing saved yet')
         expect(await keptCount(options)).toBe(0)
+    })
+
+    test('shows on a copy that showed for a ban once its author deletes the comment, after its author line', async ({
+        context,
+        extensionId,
+    }) => {
+        const bob = comment(9_300_001, 'bob', 'bob said this before the ban')
+        // dave's reply keeps bob's comment drawn once deleted
+        const dave = comment(9_300_002, 'dave', 'a reply to bob', { comment_parent_id: bob.id, in_reply_to_id: bob.id })
+        const erin = comment(9_300_003, 'erin', 'erin deleted hers after the ban too, with no copy shown')
+        const served = await serveThread(context, [{ ...bob, child_ids: [dave.id] }, dave, { ...erin, child_ids: [dave.id] }])
+        const options = await optionsPage(context, extensionId)
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true')
+
+        const thread = await context.newPage()
+        await thread.goto(THREAD)
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(3)
+
+        // bob's account is banned: his copy shows under the notice
+        served.comments = [banned({ ...bob, child_ids: [dave.id] }), dave, { ...erin, child_ids: [dave.id] }]
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => hostsOnPage(thread), { timeout: 15000 }).toEqual([{ id: bob.id, after: BAN_NOTICE, inBlock: `comment-${bob.id}` }])
+
+        // Then bob deletes it, and erin deletes hers, whose copy never showed: bob's copy
+        // stays the ban's, right after his deleted comment's author line, and erin's goes
+        served.comments = [deleted(banned({ ...bob, child_ids: [dave.id] })), dave, deleted({ ...erin, child_ids: [dave.id] })]
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => hostsOnPage(thread), { timeout: 15000 }).toEqual([
+            { id: bob.id, after: 'deleted 12 points 1 hour ago', inBlock: `comment-${bob.id}` },
+        ])
+        const copy = await copyOf(thread, bob.id)
+        expect(copy.text).toContain('Removed: author banned')
+        expect(copy.text).toContain('bob said this before the ban')
+        expect(copy.pillTitle).toBe(`The site showed it to others as “${BAN_NOTICE}” until its author deleted it`)
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(2)
+        // and again on the next visit
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => hostsOnPage(thread), { timeout: 15000 }).toEqual([
+            { id: bob.id, after: 'deleted 12 points 1 hour ago', inBlock: `comment-${bob.id}` },
+        ])
+        expect(await keptCount(options)).toBe(2)
     })
 
     test('costs a 3,000-comment thread about the same on as off, at 4x CPU throttling', async ({

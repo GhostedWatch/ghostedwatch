@@ -101,7 +101,9 @@ whether the archive is on. The content script (`archive-page.ts`) reads it in id
 time and sends batches to the background (`archive-background.ts`), which keeps a
 comment only for its own tab's thread, from a top-frame .win page in a normal window
 (never a private window or a container tab), and never the reader's own. A comment
-already removed when read isn't kept, and one its author deletes is dropped. Copies
+already removed when read isn't kept, and one its author deletes is dropped, unless
+its copy already showed for a removal: that one stays, and shows after the deleted
+comment's author line where the site still draws it (when it has replies). Copies
 last 7, 30 or 90 days from when they were last seen, 250 MB at most, pruned daily.
 A copy is drawn in a closed shadow root (`archive-copy.ts`). The rules for what a
 thread's data keeps, shows and drops are in `archive-messages.ts`, the store in

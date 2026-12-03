@@ -38,7 +38,9 @@ site's removal notice and labeled as your copy.
 - **What isn't:** your own comments (GhostedWatch keeps those already), anything
   in private windows or Firefox container tabs, and comments already removed or
   deleted when you open the thread. A comment its author deletes is dropped from
-  the archive the next time you open its thread.
+  the archive the next time you open its thread, unless your copy had already
+  shown for a removal before the deletion. That copy stays, since moderators
+  removed the comment first.
 - **Where:** in this browser only, in the extension's own storage. It isn't
   synced, and the site's scripts can't read it. A copy shown on the page is drawn
   where the site's scripts can't read its words, though they can see that

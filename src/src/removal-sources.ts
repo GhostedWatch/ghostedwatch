@@ -77,10 +77,13 @@ export function siteRemovalText(source: string | undefined, type: ItemType): str
 }
 
 // Tooltip for a source label: what others see, after a note when that wording hides
-// the real source (riskFilter reads as a moderator removal).
-export function removalSourceTooltip(source: string | undefined, type: ItemType): string {
+// the real source (riskFilter reads as a moderator removal). Of an item its author
+// deleted after the removal: what others saw, until then.
+export function removalSourceTooltip(source: string | undefined, type: ItemType, deletedAfter = false): string {
     const note = lookup(source)?.note
-    return `${note ? `${note} ` : ''}The site shows it to others as “${siteRemovalText(source, type)}”`
+    const shown = `“${siteRemovalText(source, type)}”`
+    const seen = deletedAfter ? `The site showed it to others as ${shown} until its author deleted it` : `The site shows it to others as ${shown}`
+    return `${note ? `${note} ` : ''}${seen}`
 }
 
 // Is this the site's placeholder for a removed item? The element carries no class or

@@ -137,14 +137,17 @@ describe('a page view’s thread data', () => {
                 ],
             },
         ])
-        expect(of(ARCHIVE_DROP)).toEqual([{ action: ARCHIVE_DROP, post: POST, ids: [4, 5, 6] }])
+        expect(of(ARCHIVE_DROP)).toEqual([{ action: ARCHIVE_DROP, post: POST, ids: [6] }])
+        // the deletions are asked about too: a copy that showed as removed shows on
         expect(of(ARCHIVE_SHOW)).toEqual([
             {
                 action: ARCHIVE_SHOW,
                 post: POST,
                 asks: [
-                    { id: 2, edited: false },
-                    { id: 3, edited: true },
+                    { id: 2, edited: false, source: 'nuke' },
+                    { id: 3, edited: true, source: 'moderatorPending' },
+                    { id: 4, edited: false, source: 'deleted' },
+                    { id: 5, edited: false, source: 'deleted' },
                 ],
                 held: true,
             },
@@ -195,15 +198,15 @@ describe('a page view’s thread data', () => {
         await vi.advanceTimersByTimeAsync(32_000)
         expect(of(ARCHIVE_SHOW).map(m => m.asks)).toEqual([
             [
-                { id: 2, edited: false },
-                { id: 3, edited: false },
+                { id: 2, edited: false, source: 'nuke' },
+                { id: 3, edited: false, source: 'moderator' },
             ],
-            [{ id: 3, edited: false }],
+            [{ id: 3, edited: false, source: 'moderator' }],
         ])
         expect(view.copies.get(3)?.source).toBe('moderator')
     })
 
-    it('takes down a copy when a later read finds the comment deleted or live again', async () => {
+    it('keeps a copy shown here when its author deletes the comment, and takes one down when it’s live again', async () => {
         answer = msg =>
             msg.action === ARCHIVE_SHOW
                 ? {
@@ -213,13 +216,48 @@ describe('a page view’s thread data', () => {
                   }
                 : { ok: true }
         const view = newView()
-        view.receive({ kind: 'post', at: NOW, body: thread([removed(2), removed(3)]) })
+        view.receive({ kind: 'post', at: NOW, body: thread([removed(2), removed(3), live(4, { raw_content: 'x' })]) })
         await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 100)
         expect([...view.copies.keys()]).toEqual([2, 3])
-        view.receive({ kind: 'comment', at: NOW, body: JSON.stringify({ comments: [removed(2, 'deleted', { is_deleted: true }), live(3)] }) })
+        const asked = of(ARCHIVE_SHOW).length
+        const changed = copiesChanged
+        view.receive({
+            kind: 'comment',
+            at: NOW,
+            body: JSON.stringify({ comments: [removed(2, 'deleted', { is_deleted: true }), live(3), live(4, { raw_content: '' })] }),
+        })
         await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 100)
-        expect([...view.copies.keys()]).toEqual([])
-        expect(of(ARCHIVE_DROP)).toEqual([{ action: ARCHIVE_DROP, post: POST, ids: [2] }])
+        // 2 is still the ban's removal, now in its deleted comment's place
+        expect([...view.copies.entries()]).toEqual([[2, { copy: expect.objectContaining({ id: 2 }), source: 'nuke', deleted: true }]])
+        expect(copiesChanged).toBe(changed + 2)
+        expect(of(ARCHIVE_SHOW)).toHaveLength(asked)
+        // an edit emptied 4: its copy goes
+        expect(of(ARCHIVE_DROP)).toEqual([{ action: ARCHIVE_DROP, post: POST, ids: [4] }])
+    })
+
+    it('asks about deletions after the removals, and shows a copy that showed as removed for that removal', async () => {
+        const copy = (id: number, removedBy?: string) => ({ id, author: 'a', text: 't', readAt: 1, created: 1, score: 1, edited: false, ...(removedBy && { removedBy }) })
+        answer = msg =>
+            msg.action === ARCHIVE_SHOW ? { ok: true, copies: [copy(1, 'communityFilter'), copy(3), copy(5, 'deleted'), copy(2)], later: [] } : { ok: true }
+        const gone = (id: number) => live(id, { is_deleted: true, removal_source: 'deleted', author: '', raw_content: '' })
+        const view = newView()
+        view.receive({ kind: 'post', at: NOW, body: thread([gone(1), removed(2), gone(3), removed(4, 'moderator'), gone(5)]) })
+        await vi.advanceTimersByTimeAsync(10)
+        expect(of(ARCHIVE_SHOW).map(m => m.asks.map((a: { id: number; source: string }) => [a.id, a.source]))).toEqual([
+            [
+                [2, 'nuke'],
+                [4, 'moderator'],
+                [1, 'deleted'],
+                [3, 'deleted'],
+                [5, 'deleted'],
+            ],
+        ])
+        // only a removal on the list is shown for: never "deleted", nor none
+        expect([...view.copies.entries()]).toEqual([
+            [1, { copy: copy(1, 'communityFilter'), source: 'communityFilter', deleted: true }],
+            [2, { copy: copy(2), source: 'nuke' }],
+        ])
+        expect(of(ARCHIVE_DROP)).toEqual([])
     })
 
     it('asks no copy of a comment whose removal record has words, which Watch restores', async () => {
@@ -230,7 +268,7 @@ describe('a page view’s thread data', () => {
         const view = newView()
         view.receive({ kind: 'post', at: NOW, body: thread([removed(2), removed(3)]) })
         await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 100)
-        expect(of(ARCHIVE_SHOW).map(m => m.asks)).toEqual([[{ id: 3, edited: false }]])
+        expect(of(ARCHIVE_SHOW).map(m => m.asks)).toEqual([[{ id: 3, edited: false, source: 'nuke' }]])
     })
 
     it('keeps at most 3,000 comments of a page view, in batches of 100, each sent once', async () => {

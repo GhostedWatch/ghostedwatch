@@ -1,10 +1,10 @@
 // The personal archive's messages and the rules both sides share. A .win tab's
 // content script (archive-page.ts) sends the comments of the threads it shows and
-// asks for copies of the ones the site shows removed; the extension's own pages
-// change the switch, read the usage line and clear. The background
-// (archive-background.ts) answers each only after its guard. Ported from Reveddit
-// Real-Time's personal archive and adapted to scored.co, whose thread data says for
-// every comment whether moderators removed it or its author deleted it
+// asks for copies of the ones the site shows removed, or deleted by their authors;
+// the extension's own pages change the switch, read the usage line and clear. The
+// background (archive-background.ts) answers each only after its guard. Ported from
+// Reveddit Real-Time's personal archive and adapted to scored.co, whose thread data
+// says for every comment whether moderators removed it or its author deleted it
 // (ghostedwatch-archive-plan/ARCHIVE-PLAN.md).
 import { isAuthorDeletion } from './removal-sources'
 
@@ -75,6 +75,9 @@ export interface ShownCopy {
     created: number
     score: number
     edited: boolean
+    // the removal it showed for, once: the pill of a copy whose comment its author
+    // deleted afterwards
+    removedBy?: string
 }
 
 // The removals a copy may show for: moderators', admins', a ban's, and the site's
@@ -90,6 +93,11 @@ export const SHOWN_SOURCES: readonly string[] = [
     'contentPolicy',
     'admin',
 ].flatMap(source => [source, `${source}Pending`])
+
+// What a page asks about a comment its author deleted. A copy that showed for a
+// removal first stays that removal's, as the user counts it (12-02: "i would describe
+// it as mod removed"), and shows on; any other copy goes.
+export const DELETED_SOURCE = 'deleted'
 
 // A comment's fields as the site's thread data has them
 export interface ThreadComment {
@@ -116,11 +124,12 @@ const blank = (v: unknown) => v === undefined || v === null || (typeof v === 'st
 // - 'keep': live with words, so a copy may be kept;
 // - 'show': removed by a source on the list, its words blank: a copy may show;
 // - 'held': removed by a source not on the list: nothing shows, and it's counted;
-// - 'drop': its author deleted it, or it's live with no words: its copy goes;
+// - 'deleted': its author deleted it: its copy goes, unless it showed as removed first;
+// - 'drop': live with no words, as an edit that empties it leaves it: its copy goes;
 // - 'skip': anything else (removed with words still in the data, a strange shape).
-export type Verdict = 'keep' | 'show' | 'held' | 'drop' | 'skip'
+export type Verdict = 'keep' | 'show' | 'held' | 'deleted' | 'drop' | 'skip'
 export function verdictOf(c: ThreadComment): Verdict {
-    if (isAuthorDeletion(c)) return 'drop'
+    if (isAuthorDeletion(c)) return 'deleted'
     if (c.is_removed === true) {
         if (!blank(c.content) || !blank(c.raw_content)) return 'skip'
         return SHOWN_SOURCES.includes(String(c.removal_source)) ? 'show' : 'held'

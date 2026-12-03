@@ -1,8 +1,9 @@
 // The personal archive in the background: the one door to its store
 // (archive-store.ts). Every archive message passes one guard first. A .win tab may
 // save the comments of the thread pages it loaded, ask for copies of the removed
-// ones under the thread it shows, and drop the copies of comments its page's data
-// shows deleted. The extension's own pages read the usage line, change the switch
+// ones under the thread it shows, and of the ones their authors deleted, whose copies
+// go unless they showed as removed first, and drop the copies of comments an edit
+// emptied. The extension's own pages read the usage line, change the switch
 // and the days, and clear. Nothing else can reach it: the extension has no
 // externally_connectable. Ported from Reveddit Real-Time's archive-background.ts.
 // Version 1 makes no requests, so there are no checks here
@@ -34,9 +35,11 @@ import {
     ARCHIVE_PAGE_ACTIONS,
     ARCHIVE_DAYS,
     ASKED_PER_MINUTE,
+    DELETED_SOURCE,
     MAX_SAVE_BATCH,
     MAX_ASKED,
     MAX_KEPT_TEXT,
+    SHOWN_SOURCES,
     type PageComment,
     type ShownCopy,
 } from './archive-messages'
@@ -227,7 +230,14 @@ const isIds = (ids: unknown): ids is number[] => Array.isArray(ids) && ids.lengt
 const isAsks = (asks: unknown): asks is CopyAsk[] =>
     Array.isArray(asks) &&
     asks.length <= MAX_ASKED &&
-    asks.every(a => !!a && typeof a === 'object' && isId(a.id) && typeof a.edited === 'boolean')
+    asks.every(
+        a =>
+            !!a &&
+            typeof a === 'object' &&
+            isId(a.id) &&
+            typeof a.edited === 'boolean' &&
+            (SHOWN_SOURCES.includes(a.source) || a.source === DELETED_SOURCE),
+    )
 
 // What each tab asked about in the minute so far. Kept in memory: a worker that
 // stops only starts a tab's minute over.
@@ -356,8 +366,12 @@ export const handleArchiveMessage = async (request: any, rawSender: chrome.runti
         if (!isId(post) || !isAsks(asks) || !showsPost(tab, url, post)) return FORBIDDEN
         if (request.held === true) noteDay({ held: true })
         const granted = takeAsks(tab.id, asks.length, now)
-        const copies = granted ? await shownCopies(post, asks.slice(0, granted), now) : []
+        const taken = asks.slice(0, granted)
+        const copies = granted ? await shownCopies(post, taken, now) : []
         if (copies.length) noteDay({ shown: copies.length })
+        // Comments their authors deleted: a copy that never showed as removed goes
+        const deleted = taken.filter(a => a.source === DELETED_SOURCE).map(a => a.id)
+        if (deleted.length) await dropAndTell(post, deleted, true)
         return { ok: true, copies, later: asks.slice(granted) }
     }
     if (action === ARCHIVE_DROP) {
@@ -464,7 +478,7 @@ const shownCopies = async (post: number, asks: CopyAsk[], now: number): Promise<
     const own = (await getAuth().catch(() => null))?.user?.toLowerCase()
     return (await inTurn(() => showCopies(post, asks, now)))
         .filter(kept => kept.author.toLowerCase() !== own)
-        .map(({ id, author, text, readAt, created, score, edited }) => ({
+        .map(({ id, author, text, readAt, created, score, edited, removedBy }) => ({
             id,
             author,
             text,
@@ -472,14 +486,16 @@ const shownCopies = async (post: number, asks: CopyAsk[], now: number): Promise<
             created,
             score,
             edited,
+            ...(removedBy && { removedBy }),
         }))
 }
 
-// Drops the copies, and a page showing one of them, in any tab, takes it down
-const dropAndTell = async (post: number, ids: number[]) => {
-    const dropped = await inTurn(() => dropCopies(post, ids))
-    if (dropped) await messageWinTabs({ action: ARCHIVE_DROPPED, post, ids })
-    return dropped
+// Drops the copies (of deleted comments, those that never showed as removed), and a
+// page showing one of them, in any tab, takes it down. Returns how many it dropped.
+const dropAndTell = async (post: number, ids: number[], deleted = false) => {
+    const dropped = await inTurn(() => dropCopies(post, ids, deleted))
+    if (dropped.length) await messageWinTabs({ action: ARCHIVE_DROPPED, post, ids: dropped })
+    return dropped.length
 }
 
 // Once a day, on the check alarm: comments past their days and over the cap go, and

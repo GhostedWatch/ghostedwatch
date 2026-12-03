@@ -1,4 +1,5 @@
-// A kept copy shown in place of the site's removal notice (archive-page.ts). It
+// A kept copy shown in place of the site's removal notice (archive-page.ts), or of a
+// comment its author deleted after it showed there. It
 // renders inside a closed shadow root on an element of its own, so the page's
 // scripts can't read its words through the page, and the root carries its own
 // styles. Its first line names the extension and this browser, and nothing in it
@@ -96,8 +97,9 @@ const authorLine = (copy: ShownCopy) => {
     )
 }
 
-// The copy on an element of its own, its contents in a closed shadow root
-export function copyHost(copy: ShownCopy, source: string): HTMLElement {
+// The copy on an element of its own, its contents in a closed shadow root. `deleted`:
+// its author deleted the comment after the removal it shows for.
+export function copyHost(copy: ShownCopy, source: string, deleted = false): HTMLElement {
     const host = el('div', COPY_CLASS)
     host.setAttribute(COPY_ATTR, String(copy.id))
     host.setAttribute(COPY_BY_ATTR, api.runtime.id)
@@ -112,7 +114,7 @@ export function copyHost(copy: ShownCopy, source: string): HTMLElement {
         api.runtime.sendMessage({ action: 'open-options' }).catch(() => {})
     })
     const pill = el('span', 'pill', pillLabel(source))
-    pill.title = removalSourceTooltip(source, 'comment')
+    pill.title = removalSourceTooltip(source, 'comment', deleted)
     const head = el('p', 'head', el('span', 'from', name, ' note'), ' ', pill, ' ', el('span', 'detail', copyDetail(copy.readAt)))
     const words = el('div', 'words')
     words.textContent = copy.text

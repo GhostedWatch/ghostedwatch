@@ -171,7 +171,7 @@ describe('who may use the archive', () => {
         const requests = [
             { action: ARCHIVE_STATE },
             { action: ARCHIVE_SAVE, comments: [comment(2)] },
-            { action: ARCHIVE_SHOW, post: POST, asks: [{ id: 1, edited: false }] },
+            { action: ARCHIVE_SHOW, post: POST, asks: [{ id: 1, edited: false, source: 'moderator' }] },
             { action: ARCHIVE_DROP, post: POST, ids: [1] },
         ]
         for (const [i, sender] of refused.entries())
@@ -320,7 +320,7 @@ describe('what a save keeps', () => {
     it('keeps no field a page adds', async () => {
         await turnOn()
         await save([{ ...comment(1), html: '<img src=x>', extra: 1 }])
-        const shown = (await send({ action: ARCHIVE_SHOW, post: POST, asks: [{ id: 1, edited: false }] })) as any
+        const shown = (await send({ action: ARCHIVE_SHOW, post: POST, asks: [{ id: 1, edited: false, source: 'moderator' }] })) as any
         expect(Object.keys(shown.copies[0]).sort()).toEqual(['author', 'created', 'edited', 'id', 'readAt', 'score', 'text'])
     })
 
@@ -391,7 +391,8 @@ describe('the write queue', () => {
 })
 
 describe('showing copies', () => {
-    const ask = (...ids: number[]) => ids.map(id => ({ id, edited: false }))
+    const ask = (...ids: number[]) => ids.map(id => ({ id, edited: false, source: 'moderator' }))
+    const deleted = (...ids: number[]) => ids.map(id => ({ id, edited: false, source: 'deleted' }))
 
     it('shows the copies under the thread the page shows, and only there', async () => {
         await turnOn()
@@ -403,6 +404,10 @@ describe('showing copies', () => {
         expect(shown.later).toEqual([])
         expect(await send({ action: ARCHIVE_SHOW, post: OTHER, asks: ask(1) })).toEqual(FORBIDDEN)
         expect(await send({ action: ARCHIVE_SHOW, post: POST, asks: [{ id: 1 }] })).toEqual(FORBIDDEN)
+        // a source on the list, or a deletion, and nothing else
+        for (const source of [undefined, '', 'somethingNew', 'constructor', 1]) {
+            expect(await send({ action: ARCHIVE_SHOW, post: POST, asks: [{ id: 1, edited: false, source }] })).toEqual(FORBIDDEN)
+        }
         expect(await send({ action: ARCHIVE_SHOW, post: POST, asks: ask(...Array.from({ length: 61 }, (_, i) => i + 1)) })).toEqual(
             FORBIDDEN,
         )
@@ -429,11 +434,42 @@ describe('showing copies', () => {
             action: ARCHIVE_SHOW,
             post: POST,
             asks: [
-                { id: 1, edited: true },
-                { id: 2, edited: true },
+                { id: 1, edited: true, source: 'moderator' },
+                { id: 2, edited: true, source: 'moderator' },
             ],
         })) as any
         expect(shown.copies.map((c: { id: number }) => c.id)).toEqual([2])
+    })
+
+    it('of comments their authors deleted, shows a copy that showed as removed for that removal, and drops the rest', async () => {
+        await turnOn()
+        await save([comment(1, { text: 'Banned words' }), comment(2), comment(3)])
+        const first = (await send({ action: ARCHIVE_SHOW, post: POST, asks: [{ id: 1, edited: false, source: 'nuke' }] })) as any
+        expect(first.copies[0]).not.toHaveProperty('removedBy')
+        openTabs = [tabAt(THREAD(POST)), tabAt(THREAD(POST), { id: 6 })]
+        const shown = (await send({ action: ARCHIVE_SHOW, post: POST, asks: deleted(1, 2, 3) })) as any
+        expect(shown.copies).toEqual([expect.objectContaining({ id: 1, text: 'Banned words', removedBy: 'nuke' })])
+        expect(await usage()).toBe(1)
+        // only the copies dropped come off other tabs' pages
+        expect(sent.map(s => [s.tabId, s.message])).toEqual([
+            [5, { action: ARCHIVE_DROPPED, post: POST, ids: [2, 3] }],
+            [6, { action: ARCHIVE_DROPPED, post: POST, ids: [2, 3] }],
+        ])
+        // asked again, it shows again, and tells no tab
+        sent.length = 0
+        expect(((await send({ action: ARCHIVE_SHOW, post: POST, asks: deleted(1) })) as any).copies.map((c: { id: number }) => c.id)).toEqual([1])
+        expect(sent).toEqual([])
+    })
+
+    it('drops no copy of a deletion asked about past the minute’s asks until it’s asked again', async () => {
+        await turnOn()
+        await save([comment(1)])
+        await send({ action: ARCHIVE_SHOW, post: POST, asks: ask(...Array.from({ length: 60 }, (_, i) => i + 100)) })
+        expect(((await send({ action: ARCHIVE_SHOW, post: POST, asks: deleted(1) })) as any).later).toEqual(deleted(1))
+        expect(await usage()).toBe(1)
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + MINUTE + 1000)
+        expect(((await send({ action: ARCHIVE_SHOW, post: POST, asks: deleted(1) })) as any).later).toEqual([])
+        expect(await usage()).toBe(0)
     })
 
     it('never shows the reader’s own', async () => {
@@ -445,7 +481,7 @@ describe('showing copies', () => {
 })
 
 describe('dropping copies', () => {
-    it('drops the copies a page’s data shows deleted, and tells the other tabs in this browser’s windows', async () => {
+    it('drops the copies of comments an edit emptied, and tells the other tabs in this browser’s windows', async () => {
         await turnOn()
         await save([comment(1), comment(2)])
         openTabs = [
@@ -457,7 +493,7 @@ describe('dropping copies', () => {
         expect(await send({ action: ARCHIVE_DROP, post: POST, ids: [1, 9] })).toEqual({ ok: true, dropped: 1 })
         expect(await usage()).toBe(1)
         expect(sent.map(s => s.tabId).sort()).toEqual([5, 6])
-        expect(sent[0].message).toEqual({ action: ARCHIVE_DROPPED, post: POST, ids: [1, 9] })
+        expect(sent[0].message).toEqual({ action: ARCHIVE_DROPPED, post: POST, ids: [1] })
     })
 
     it('tells no tab when nothing was dropped, and drops only under the page’s own thread', async () => {
@@ -678,7 +714,7 @@ describe('the daily prune and its line', () => {
             comment(987654, { author: 'Unique_Reader_Name', community: 'UniqueCommunity', text: 'Secret words' }),
             comment(2),
         ])
-        await send({ action: ARCHIVE_SHOW, post: POST, asks: [{ id: 987654, edited: false }], held: true })
+        await send({ action: ARCHIVE_SHOW, post: POST, asks: [{ id: 987654, edited: false, source: 'moderator' }], held: true })
         await pruneArchiveDaily(t0 + DAY)
         const added = logLines().slice(before)
         expect(added).toHaveLength(1)
@@ -698,7 +734,7 @@ describe('the daily prune and its line', () => {
         const t0 = Date.now()
         await pruneArchiveDaily(t0)
         await save(Array.from({ length: 12 }, (_, i) => comment(i + 1)))
-        await send({ action: ARCHIVE_SHOW, post: POST, asks: Array.from({ length: 12 }, (_, i) => ({ id: i + 1, edited: false })) })
+        await send({ action: ARCHIVE_SHOW, post: POST, asks: Array.from({ length: 12 }, (_, i) => ({ id: i + 1, edited: false, source: 'moderator' })) })
         await pruneArchiveDaily(t0 + DAY)
         expect(lastLine()).toMatch(/personal archive: saving worked, copies shown: 10 or more$/)
     })

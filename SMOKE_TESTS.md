@@ -64,6 +64,10 @@ them again a few hours later.
 11. Sort the thread another way, collapse and expand the removed comment, and
     load more comments. The copy stays under its notice, once.
 12. A comment its author deleted shows no copy, and the usage count drops by it.
+    One whose copy showed in step 10 and that its author deleted since keeps it:
+    where the site still draws the comment (it has replies), the copy sits right
+    after its "deleted" author line with the same pill, whose hover says the site
+    showed the removal notice until its author deleted it.
 
 ### Where it doesn't keep anything
 

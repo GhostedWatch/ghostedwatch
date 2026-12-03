@@ -134,9 +134,9 @@ describe('the personal archive store', () => {
         const shown = await showCopies(
             POST,
             [
-                { id: 1, edited: false },
-                { id: 2, edited: false },
-                { id: 3, edited: false },
+                { id: 1, edited: false, source: 'moderator' },
+                { id: 2, edited: false, source: 'moderator' },
+                { id: 3, edited: false, source: 'moderator' },
             ],
             NOW,
         )
@@ -157,7 +157,7 @@ describe('the personal archive store', () => {
             throw new DOMException('out of room', 'QuotaExceededError')
         }
         try {
-            expect((await showCopies(POST, [{ id: 1, edited: false }], NOW)).map(c => c.id)).toEqual([1])
+            expect((await showCopies(POST, [{ id: 1, edited: false, source: 'moderator' }], NOW)).map(c => c.id)).toEqual([1])
         } finally {
             proto.put = realPut
         }
@@ -183,8 +183,8 @@ describe('the personal archive store', () => {
         const shown = await showCopies(
             POST,
             [
-                { id: 1, edited: true },
-                { id: 2, edited: true },
+                { id: 1, edited: true, source: 'moderator' },
+                { id: 2, edited: true, source: 'moderator' },
             ],
             NOW,
         )
@@ -192,13 +192,59 @@ describe('the personal archive store', () => {
         expect((await stored())[1].lastSeen).toBe(NOW - DAY)
     })
 
+    it('notes the removal a copy showed for, and shows it on once its author deletes the comment', async () => {
+        await keepComments([comment(1), comment(2), comment(3)])
+        await showCopies(POST, [{ id: 1, edited: false, source: 'nuke' }], NOW)
+        expect((await stored())[1]).toMatchObject({ removedBy: 'nuke', removedAt: NOW, lastSeen: NOW })
+        // A copy's later removal source is the one it shows for
+        await showCopies(POST, [{ id: 2, edited: false, source: 'communityFilterPending' }], NOW)
+        await showCopies(POST, [{ id: 2, edited: false, source: 'communityFilter' }], NOW + 1)
+        expect((await stored())[2]).toMatchObject({ removedBy: 'communityFilter', removedAt: NOW + 1 })
+        expect((await stored())[3]).not.toHaveProperty('removedBy')
+
+        // Their authors delete all three: the two that showed as removed show on, the
+        // edited mark aside, as they did; the other shows nothing and goes
+        const deleted = [1, 2, 3].map(id => ({ id, edited: true, source: 'deleted' }))
+        const shown = await showCopies(POST, deleted, NOW + DAY)
+        expect(shown.map(c => [c.id, c.removedBy])).toEqual([
+            [1, 'nuke'],
+            [2, 'communityFilter'],
+        ])
+        expect((await stored())[1]).toMatchObject({ removedBy: 'nuke', removedAt: NOW, lastSeen: NOW + DAY })
+        expect(await dropCopies(POST, [1, 2, 3], true)).toEqual([3])
+        expect(Object.keys(await stored()).map(Number).sort()).toEqual([1, 2])
+        expect(await archiveUsage()).toMatchObject({ comments: 2 })
+    })
+
+    it('ends a removal with a live read after it, as a re-approval, but not with an earlier read arriving late', async () => {
+        await keepComments([comment(1), comment(2)])
+        await showCopies(POST, [1, 2].map(id => ({ id, edited: false, source: 'moderator' })), NOW)
+        await keepComments([comment(1, { seen: NOW - 1 }), comment(2, { text: 'Back', seen: NOW + 1 })])
+        const kept = await stored()
+        expect(kept[1]).toMatchObject({ removedBy: 'moderator', removedAt: NOW })
+        expect(kept[2]).toMatchObject({ text: 'Back' })
+        expect(kept[2]).not.toHaveProperty('removedBy')
+        expect(kept[2]).not.toHaveProperty('removedAt')
+        // Its author deletes it after the re-approval: it goes
+        const deleted = [1, 2].map(id => ({ id, edited: false, source: 'deleted' }))
+        expect((await showCopies(POST, deleted, NOW + 2)).map(c => c.id)).toEqual([1])
+        expect(await dropCopies(POST, [1, 2], true)).toEqual([2])
+    })
+
+    it('drops a copy that showed as removed when an edit empties the comment', async () => {
+        await keepComments([comment(1)])
+        await showCopies(POST, [{ id: 1, edited: false, source: 'moderator' }], NOW)
+        expect(await dropCopies(POST, [1])).toEqual([1])
+        expect(await stored()).toEqual({})
+    })
+
     it('drops only the copies kept under the post asked about, and the thread with its last one', async () => {
         await keepComments([comment(1), comment(2), comment(3, { post: OTHER_POST })])
-        expect(await dropCopies(POST, [1, 3, 4])).toBe(1)
+        expect(await dropCopies(POST, [1, 3, 4])).toEqual([1])
         expect(Object.keys(await stored()).map(Number).sort()).toEqual([2, 3])
         const kept = await stored()
         expect(await archiveUsage()).toEqual({ comments: 2, bytes: kept[2].bytes + kept[3].bytes })
-        expect(await dropCopies(POST, [2])).toBe(1)
+        expect(await dropCopies(POST, [2])).toEqual([2])
         expect((await all<{ post: number }>('threads')).map(t => t.post)).toEqual([OTHER_POST])
     })
 
@@ -208,7 +254,7 @@ describe('the personal archive store', () => {
             comment(2, { seen: NOW - 8 * DAY }),
             comment(3, { seen: NOW - 6 * DAY }),
         ])
-        await showCopies(POST, [{ id: 2, edited: false }], NOW - DAY)
+        await showCopies(POST, [{ id: 2, edited: false, source: 'moderator' }], NOW - DAY)
         expect(await pruneArchive(7, 250 * 1024 * 1024, NOW)).toEqual({ byAge: 1, bySize: 0 })
         expect(Object.keys(await stored()).map(Number).sort()).toEqual([2, 3])
         expect(await archiveUsage()).toMatchObject({ comments: 2 })

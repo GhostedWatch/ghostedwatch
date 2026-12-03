@@ -43,12 +43,13 @@ describe('verdictOf', () => {
         expect(verdictOf(removed('constructor'))).toBe('held')
     })
 
-    it('drops an author’s deletion, in both shapes the site gives it', () => {
-        expect(verdictOf({ ...removed('deleted'), is_removed: false, is_deleted: true })).toBe('drop')
+    it('reads an author’s deletion first, in both shapes the site gives it', () => {
+        expect(verdictOf({ ...removed('deleted'), is_removed: false, is_deleted: true })).toBe('deleted')
         // 2 of 35 deletions measured carried is_removed too
-        expect(verdictOf({ ...removed('deleted'), is_deleted: true })).toBe('drop')
-        expect(verdictOf({ ...removed('moderator'), is_deleted: true })).toBe('drop')
-        expect(verdictOf({ ...live, removal_source: 'deleted' })).toBe('drop')
+        expect(verdictOf({ ...removed('deleted'), is_deleted: true })).toBe('deleted')
+        expect(verdictOf({ ...removed('moderator'), is_deleted: true })).toBe('deleted')
+        expect(verdictOf({ ...live, removal_source: 'deleted' })).toBe('deleted')
+        expect(verdictOf({ ...live, is_deleted: true })).toBe('deleted')
     })
 
     it('drops a live comment with no words, as an edit that empties it', () => {
