@@ -15,6 +15,7 @@ import {
     getRemoved,
     addRemovedRecord,
     forgetDeletedWords,
+    keepsDeletedWords,
     markReapproved,
     getNotifiedIds,
     addNotifiedIds,
@@ -201,9 +202,10 @@ function foldInto(
     folded.add(w.id)
     const prevRec = out.alreadyRemoved[String(w.id)]
     if (observed === 'deleted') {
-        // even a muted item gives up the words its author deleted
+        // even a muted item gives up the words its author deleted, once: a record
+        // already without them isn't noted again at every check
         items[String(w.id)] = applyOtherObservation(w, 'deleted').next
-        if (prevRec && prevRec.source === 'other') out.deleted.push(w.id)
+        if (keepsDeletedWords(prevRec)) out.deleted.push(w.id)
         return
     }
     if (w.muted) return

@@ -481,6 +481,10 @@ export function addRemovedRecord(rec: RemovedRecord): Promise<void> {
         await localSet({ removed: trimmed })
     })
 }
+// A watched item's removal record that still has its words, or isn't yet marked
+// deleted: what forgetDeletedWords has left to do once its author deletes the item
+export const keepsDeletedWords = (r: RemovedRecord | undefined): r is RemovedRecord =>
+    !!r && r.source === 'other' && !(r.status === 'deleted' && !r.text && !r.title)
 // Watched items their authors deleted after a removal was recorded: the record stays,
 // marked deleted, without the words, which are never shown once an author deletes them.
 export function forgetDeletedWords(ids: number[]): Promise<void> {
@@ -489,7 +493,7 @@ export function forgetDeletedWords(ids: number[]): Promise<void> {
         let changed = false
         for (const id of ids) {
             const r = map[String(id)]
-            if (!r || r.source !== 'other' || (r.status === 'deleted' && !r.text && !r.title)) continue
+            if (!keepsDeletedWords(r)) continue
             r.text = ''
             r.title = ''
             r.text_loading = false

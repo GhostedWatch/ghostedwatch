@@ -29,6 +29,7 @@ const requested: string[] = []
 }
 
 import { runOtherCycle, runSourceCycle, watchOtherFromPage } from '../other'
+import { beginCheck, endCheck, getLogLines } from '../diaglog'
 import {
     getRemoved,
     addOtherItem,
@@ -275,6 +276,20 @@ describe("a watched comment its author deletes", () => {
         expect(rec.text).toBe('')
         expect(rec.status).toBe('deleted')
         expect((await getOtherItems())['5'].text).toBe('')
+    })
+
+    it('notes the deletion in the log once, not at every check after', async () => {
+        store.local.other_items = { 5: item({ text: 'words a moderator removed' }) }
+        respond = async () => thread(1, [{ id: 5, is_removed: true, removal_source: 'moderator', raw_content: '' }])
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) await runOtherCycle(ORIGIN)
+        respond = async () => thread(1, [{ id: 5, ...deletedShape }])
+        for (let i = 0; i < 3; i++) {
+            beginCheck()
+            await runOtherCycle(ORIGIN)
+            await endCheck()
+        }
+        const noted = (await getLogLines()).filter(line => line.includes('deleted by their authors'))
+        expect(noted).toHaveLength(1)
     })
 
     it("a whole-post watch doesn't follow a comment its author deleted", async () => {
