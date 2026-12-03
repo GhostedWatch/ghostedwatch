@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { applyOtherObservation, observe } from '../other'
-import { REMOVAL_CONFIRM_THRESHOLD, REAPPROVAL_CONFIRM_THRESHOLD, type OtherItem } from '../storage'
+import { applyOtherObservation, observe, readOwnPage, pageReadDue } from '../other'
+import { REMOVAL_CONFIRM_THRESHOLD, REAPPROVAL_CONFIRM_THRESHOLD, SOURCE_RECHECK_MS, type OtherItem } from '../storage'
 
 const base = (over: Partial<OtherItem> = {}): OtherItem => ({
     id: 5,
@@ -116,5 +116,36 @@ describe('author deletions (never shown, never a removal)', () => {
         const r = applyOtherObservation(w, 'deleted')
         expect(r.newlyReapproved).toBe(false)
         expect(r.next.text).toBe('')
+    })
+})
+
+describe("an item's own page, read when it leaves a watched listing", () => {
+    // as measured 2026-12-03, logged out: post/post.json for posts, comment/thread for comments
+    const deleted = { author: '', title: '', raw_content: '', is_removed: false, is_deleted: true, removal_source: 'deleted' }
+
+    it('reads a deletion, a removal with its source, a live item, or nothing there', () => {
+        expect(readOwnPage('post', 7, { posts: [{ id: 7, ...deleted }] })).toEqual({ observed: 'deleted', source: 'deleted' })
+        expect(readOwnPage('comment', 7, { comments: [{ id: 7, ...deleted, is_removed: true }] })).toEqual({ observed: 'deleted', source: 'deleted' })
+        expect(readOwnPage('post', 7, { posts: [{ id: 7, is_removed: true, removal_source: 'communityFilterPending' }] })).toEqual({
+            observed: 'removed',
+            source: 'communityFilterPending',
+        })
+        expect(readOwnPage('comment', 7, { comments: [{ id: 7, is_removed: false, raw_content: 'hi' }] })).toEqual({ observed: 'live', source: '' })
+        // a comment's thread can hold its replies but not the comment itself
+        expect(readOwnPage('comment', 7, { comments: [{ id: 8, is_removed: false }] })).toEqual({ observed: 'absent', source: '' })
+        expect(readOwnPage('post', 7, { posts: [] })).toEqual({ observed: 'absent', source: '' })
+    })
+
+    it('is due when it settles something, else once every SOURCE_RECHECK_MS', () => {
+        const now = 10 * SOURCE_RECHECK_MS
+        expect(pageReadDue(base(), now)).toBe(true) // never read since it went missing
+        expect(pageReadDue(base({ checked_at: now }), now)).toBe(false)
+        expect(pageReadDue(base({ checked_at: now, removal_count: 1 }), now)).toBe(true) // a removal to confirm
+        expect(pageReadDue(base({ checked_at: now, recorded: true, removal_count: 2 }), now)).toBe(false)
+        expect(pageReadDue(base({ checked_at: now, recorded: true, visible_count: 1 }), now)).toBe(true) // a re-approval to confirm
+        expect(pageReadDue(base({ checked_at: now - SOURCE_RECHECK_MS }), now)).toBe(true)
+        expect(pageReadDue(base({ checked_at: now + 1 }), now)).toBe(true) // the clock went back
+        expect(pageReadDue(base({ deleted: true }), now)).toBe(false) // its author deleted it: settled
+        expect(pageReadDue(base({ muted: true }), now)).toBe(false)
     })
 })

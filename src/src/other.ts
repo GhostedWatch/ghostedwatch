@@ -32,6 +32,8 @@ import {
     setSourceCursor,
     SOURCES_PER_CYCLE,
     MAX_SOURCE_ITEMS,
+    SOURCE_PAGE_READS_PER_CYCLE,
+    SOURCE_RECHECK_MS,
     type OtherItem,
     type RemovedRecord,
     type WatchSource,
@@ -106,7 +108,7 @@ export type OtherObservation = 'live' | 'removed' | 'deleted' | 'absent' | 'unkn
 
 // What the site's data says about one item: its author deleted it (asked first, as a
 // deletion can carry is_removed too), it's removed, or it's live.
-export function observe(item: { is_removed?: unknown; is_deleted?: unknown; removal_source?: unknown }): OtherObservation {
+export function observe(item: { is_removed?: unknown; is_deleted?: unknown; removal_source?: unknown }): 'deleted' | 'removed' | 'live' {
     return isAuthorDeletion(item) ? 'deleted' : item.is_removed === true ? 'removed' : 'live'
 }
 
@@ -237,7 +239,8 @@ function foldThread(map: Record<string, OtherItem>, postId: number, data: PostTh
             observed = observe(subject)
             src = subject.removal_source || ''
         } else if (w.type === 'post') {
-            observed = 'absent' // the post wasn't returned at all (gone/deleted)
+            // the post wasn't returned at all (a post its author deleted still is, flagged)
+            observed = 'absent'
         } else {
             observed = complete ? 'absent' : 'unknown' // comment: absent only counts if tree complete
         }
@@ -373,9 +376,79 @@ async function recordOtherRemoval(w: OtherItem, hidden: boolean): Promise<void> 
 }
 
 // ============================ watch sources (user / feed) ============================
-// One request per source per cycle. Removal is detected by diffing the current visible
-// items against what we saw last time: an item that vanishes WHILE OLDER items are
-// still visible was removed (vs. one that simply scrolled off the bottom of the feed).
+// One request per source per cycle, diffed against what we saw last time. An item that
+// leaves the listing WHILE OLDER items are still listed was removed or deleted by its
+// author (vs. one that simply scrolled off the bottom of the feed), and the listing can't
+// say which: a community's feed leaves out both. So nothing is recorded from the absence
+// itself; the item's own page is read, logged out, and its flags decide.
+
+// What an item's own page says about it: the post's page for a post, the comment's
+// permalink thread for a comment. Not on its own page at all: hidden from others entirely.
+export interface PageReading {
+    observed: Exclude<OtherObservation, 'unknown'>
+    source: string
+}
+export function readOwnPage(type: ItemType, id: number, data: PostThreadResponse): PageReading {
+    const subject =
+        type === 'post'
+            ? (data?.posts || []).find(p => p.id === id) || data?.posts?.[0]
+            : (data?.comments || []).find(c => c.id === id)
+    if (!subject) return { observed: 'absent', source: '' }
+    return { observed: observe(subject), source: subject.removal_source || '' }
+}
+
+// Its next read settles something: never read since it went missing, or a removal or a
+// re-approval waits on its confirming sighting.
+const pageReadUrgent = (w: OtherItem): boolean =>
+    w.checked_at === undefined || (w.recorded ? w.visible_count > 0 : w.removal_count > 0)
+
+// Is the page of an item missing from its listing due a read? Not when its author deleted
+// it: that's settled. Otherwise when the read is urgent, or SOURCE_RECHECK_MS after the
+// last one (a time ahead of now means the clock went back).
+export function pageReadDue(w: OtherItem, now: number): boolean {
+    if (w.deleted || w.muted) return false
+    if (pageReadUrgent(w)) return true
+    const at = w.checked_at ?? 0
+    return now - at >= SOURCE_RECHECK_MS || at > now
+}
+
+// The items a source knew that its fresh listing no longer has, though older ones are
+// still listed. One older than everything listed may just have scrolled off.
+function missingFromListing(src: WatchSource, listed: OtherItem[]): OtherItem[] {
+    if (listed.length === 0) return []
+    const ids = new Set(listed.map(i => i.id))
+    const oldest = Math.min(...listed.map(i => i.created || 0))
+    return Object.values(src.items).filter(w => !ids.has(w.id) && (w.created || 0) > oldest)
+}
+
+// Read the due pages of items missing from their listings, at most
+// SOURCE_PAGE_READS_PER_CYCLE: the urgent ones first, then the longest unread. An item in
+// two sources is read once. A page that doesn't answer is left out, to be read next check.
+async function readMissingPages(
+    origin: string,
+    sources: Record<string, WatchSource>,
+    fetched: Map<string, OtherItem[]>,
+    now: number,
+): Promise<Map<number, PageReading>> {
+    const due = new Map<number, OtherItem>()
+    for (const [key, items] of fetched) {
+        if (!sources[key]) continue
+        for (const w of missingFromListing(sources[key], items)) if (!due.has(w.id) && pageReadDue(w, now)) due.set(w.id, w)
+    }
+    const order = [...due.values()].sort(
+        (a, b) => Number(pageReadUrgent(b)) - Number(pageReadUrgent(a)) || (a.checked_at ?? 0) - (b.checked_at ?? 0),
+    )
+    const pages = new Map<number, PageReading>()
+    for (const w of order.slice(0, SOURCE_PAGE_READS_PER_CYCLE)) {
+        const path = w.type === 'post' ? `post/post.json?id=${w.id}` : `comment/thread?id=${w.id}`
+        try {
+            pages.set(w.id, readOwnPage(w.type, w.id, await apiGet<PostThreadResponse>(origin, path)))
+        } catch {
+            /* inconclusive this cycle */
+        }
+    }
+    return pages
+}
 
 function fromProfile(raw: Record<string, any>): OtherItem {
     const p = normalizeProfileComment(raw)
@@ -437,13 +510,10 @@ async function fetchSourceItems(origin: string, src: WatchSource): Promise<Other
     return (data?.posts || []).filter(p => p?.id).map(fromFeedPost)
 }
 
-// Fold one source's freshly fetched items into its stored state.
-function foldSource(src: WatchSource, items: OtherItem[], out: Outcomes): void {
+// Fold one source's freshly fetched items, and the pages read for items missing from
+// it, into its stored state.
+function foldSource(src: WatchSource, items: OtherItem[], pages: Map<number, PageReading>, now: number, out: Outcomes): void {
     if (items.length === 0 && Object.keys(src.items).length === 0) return
-    const currentIds = new Set(items.map(i => i.id))
-    // anything older than this is outside the window we can see, so absence there
-    // can't be distinguished from "scrolled off" → inconclusive
-    const oldestVisible = items.length ? Math.min(...items.map(i => i.created || 0)) : Infinity
     const folded = new Set<number>()
 
     // currently-visible items
@@ -461,13 +531,19 @@ function foldSource(src: WatchSource, items: OtherItem[], out: Outcomes): void {
                 folded.add(it.id)
                 continue
             }
+        } else if (w.checked_at !== undefined) {
+            // listed again: should it go missing later, its page is read afresh
+            w = { ...w }
+            delete w.checked_at
+            src.items[String(it.id)] = w
         }
         if (!folded.has(it.id)) foldInto(src.items, w, it.deleted ? 'deleted' : it.is_removed ? 'removed' : 'live', it.removal_source, out, folded)
     }
-    // items we knew that are gone now — removed only if within the visible window
-    for (const w of Object.values(src.items)) {
-        if (currentIds.has(w.id) || folded.has(w.id)) continue
-        foldInto(src.items, w, (w.created || 0) > oldestVisible ? 'absent' : 'unknown', '', out, folded)
+    // items that left the listing: their pages say removed, deleted or live; one whose
+    // page wasn't read this time stays as it was
+    for (const w of missingFromListing(src, items)) {
+        const page = pages.get(w.id)
+        if (page) foldInto(src.items, { ...w, checked_at: now }, page.observed, page.source, out, folded)
     }
     // cap items per source (keep the most recent)
     const kept = Object.values(src.items)
@@ -501,12 +577,14 @@ export async function runSourceCycle(origin: string): Promise<{ removed: OtherIt
         }
     }
     if (fetched.size === 0) return { removed: [], reapproved: [] }
+    const now = Date.now()
+    const pages = await readMissingPages(origin, await getSources(), fetched, now)
 
     // then fold into the sources as they are now: one unwatched meanwhile stays gone,
     // one added meanwhile stays
     const out: Outcomes = { alreadyRemoved: await getRemoved(), removed: [], reapproved: [], deleted: [] }
     await updateSources(current => {
-        for (const [key, items] of fetched) if (current[key]) foldSource(current[key], items, out)
+        for (const [key, items] of fetched) if (current[key]) foldSource(current[key], items, pages, now, out)
     })
     return commitOutcomes(out)
 }
