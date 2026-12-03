@@ -1,0 +1,97 @@
+# Smoke tests
+
+Live checks to run by hand before publishing, on the real sites, in Chrome and in
+Firefox. The unit tests (`yarn test`) and the offline end-to-end tests
+(`yarn test:e2e`) cover the code paths. These cover what only the live sites and
+real browsers can show.
+
+Load the dev build: `yarn build-chrome-dev`, then Load unpacked `dist-chrome-dev`
+in `chrome://extensions`. For Firefox, `yarn build-firefox-dev`, then Load
+Temporary Add-on in `about:debugging`, picking `dist-firefox-dev/manifest.json`.
+A store install and a dev build are separate extensions with the same name and
+icon, so turn the store one off while testing.
+
+## Personal archive (0.0.8)
+
+Copies are kept only of comments live when a thread page loads, and a copy shows
+only when the thread is opened again after a removal. Bans take down a banned
+account's recent comments 0.2 to 7.2 hours after they were posted, so the quickest
+live test is to read busy threads while they're fresh (under an hour old) and open
+them again a few hours later.
+
+### Turning it on
+
+1. On a profile where it was never turned on, open the popup. The invite card
+   shows: "Keep a private copy of comments you read?", its two sentences,
+   **Turn on** and **Not now**.
+2. Click **Not now**. The card goes, and stays gone when the popup opens again.
+3. Open Options. Under **Personal archive**: the switch is off, **Keep for** says
+   7 days, the usage line says "Nothing saved yet", and **Clear saved copies** is
+   greyed out.
+4. Turn the switch on. With Options still open, turning it off and on from another
+   Options tab moves this one's switch too.
+5. On another profile, or after removing and reloading the dev build, click
+   **Turn on** in the popup's invite instead. The card turns green: "Your personal
+   archive is on". The welcome page's **Turn on** (opened at install) does the
+   same and then says "On. You can turn it off in Options."
+
+### Keeping copies
+
+6. Open a busy thread on patriots.win, then a comment's own page (its
+   **permalink**), then a thread on scored.co. On a long thread, click a
+   "view more" or "continue this thread" link.
+7. Back in Options (switch tabs so it refreshes), the usage line counts comments
+   and their size.
+8. Chrome only: leave the browser idle for two minutes so the extension's worker
+   stops, open another thread, and check the count grows.
+9. Logged in, comment on a thread. Your own comment isn't counted (GhostedWatch
+   keeps your own already).
+
+### Seeing a copy
+
+10. Open the threads from step 6 again a few hours later. Under each comment the
+    site now shows as removed ("Comment removed upon the user being banned.",
+    "Comment removed by community moderators.", a filter's notice), check:
+    - a box sits right under the site's notice, and nowhere else;
+    - its first line reads "GhostedWatch note", a red pill naming who removed it
+      (hovering it shows the site's own wording), and "Your copy, kept in this
+      browser when you opened this thread 3h 12m ago." with the real time;
+    - the second line has the author, the score and the posted time, which shows
+      its date on hover;
+    - the words are the comment as written, as plain text: markdown and links
+      aren't drawn;
+    - clicking "GhostedWatch" opens Options.
+11. Sort the thread another way, collapse and expand the removed comment, and
+    load more comments. The copy stays under its notice, once.
+12. A comment its author deleted shows no copy, and the usage count drops by it.
+
+### Where it doesn't keep anything
+
+13. Chrome: allow the extension in Incognito (its Details page), open a thread
+    in an Incognito window, and check the usage count doesn't change. A removed
+    comment there shows no copy.
+14. Firefox: the same in a private window, and in a container tab if
+    Multi-Account Containers is installed.
+
+### Off, clear and the browser's own clearing
+
+15. Turn the switch off. Copies on open thread pages go at once and stay gone on
+    reload, and the usage line still counts them. Turn it on again and reload:
+    they show again.
+16. **Clear saved copies**, then **Clear all**. The usage line says "Nothing saved
+    yet", and a removed comment you had a copy of shows none.
+17. Keep a few copies again, then clear the browser's own data and note what
+    happens to the usage line after each, so Options and PRIVACY.md can say it.
+    Options says nothing about this until it's checked.
+    - Chrome: Settings, Privacy and security, Delete browsing data, All time:
+      first **Browsing history** alone, then **Cookies and other site data**.
+    - Firefox: Settings, Privacy & Security: **Clear History** with
+      **Browsing history** alone, then **Cookies and site data**.
+
+### Log and report
+
+18. Popup, **Report a problem**: the log shows "personal archive: turned on" (and
+    off, and cleared, from the steps above), with no thread, comment, author or
+    community named.
+19. A day after turning it on, the log has a line like "personal archive: saving
+    worked, copies shown: 1 to 9".

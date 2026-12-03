@@ -12,6 +12,8 @@ Features:
   others too — a single item, a whole thread (post + all comments), a user's entire
   history, or a community's new feed — and alerts you when any of it is removed
 ★ Shows the text/title that was posted, even after it's removed
+★ Optional private copies: comments on thread pages you open are kept only in this
+  browser, and shown in place if moderators remove them later
 ★ Highlights removed content in-page (threads, user pages and feeds), labeled
   with who/how it was removed
 ★ Confirms what logged-out visitors actually see (a placeholder, or nothing)
@@ -23,7 +25,7 @@ Made in America 🇺🇸 · Independent and private by design.
 
 VERSION HISTORY:
 0.0.8
-Your list now keeps only the posts and comments you actually made.
+Optionally keeps private copies of comments you read, shown in place after moderators remove them.
 
 0.0.7
 Report a problem now follows your browser's setting for sharing technical data.

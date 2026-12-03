@@ -91,8 +91,25 @@ privately (stored by the site and filed as an issue in a private repo) or post i
 a public issue here, from `.github/ISSUE_TEMPLATE/problem.yml`, with the item ids
 hidden.
 
+**Personal archive (optional, off by default)**: turned on in Options, or from the
+popup's one-time invite or the welcome page, it keeps a copy of others' comments on
+thread pages you open, in the extension's IndexedDB, and shows yours under the
+site's removal notice when one of them is removed later. The page script
+(`inject.ts`) passes on the thread data the page itself loads (`post/post.json` with
+`comments=true`, and `comment/thread`), always and unparsed, so the page can't tell
+whether the archive is on. The content script (`archive-page.ts`) reads it in idle
+time and sends batches to the background (`archive-background.ts`), which keeps a
+comment only for its own tab's thread, from a top-frame .win page in a normal window
+(never a private window or a container tab), and never the reader's own. A comment
+already removed when read isn't kept, and one its author deletes is dropped. Copies
+last 7, 30 or 90 days from when they were last seen, 250 MB at most, pruned daily.
+A copy is drawn in a closed shadow root (`archive-copy.ts`). The rules for what a
+thread's data keeps, shows and drops are in `archive-messages.ts`, the store in
+`archive-store.ts`, and the live checks in `SMOKE_TESTS.md`.
+
 The extension only ever reads your own session's normal endpoints and stores text
-you authored — **no undocumented content-recovery endpoint**. Default poll interval
+you authored, plus, with the personal archive on, the comments thread pages you open
+already loaded — **no undocumented content-recovery endpoint**. Default poll interval
 is 1 minute (one bulk request per check).
 
 See `src/background.ts` (service-worker orchestration), `src/src/poller.ts` (the
