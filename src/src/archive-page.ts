@@ -356,6 +356,9 @@ function noticeOf(id: number, source: string): Element | null {
 // Each copy right after its comment's notice, and no copy anywhere else: run after
 // each pass of the page observer (highlight.ts), and when copies change. A pass with
 // nothing to do changes nothing on the page.
+// The hosts this script made. One the site drew again from the page's markup has the
+// class and the id but none of the copy, so it's taken down and the copy put back.
+const madeHosts = new WeakSet<Element>()
 export function placeCopies() {
     if (view && postOfPath(window.location.pathname) !== view.post) stopView()
     const copies = view?.copies
@@ -363,13 +366,16 @@ export function placeCopies() {
         const id = Number(host.getAttribute(COPY_ATTR))
         const entry = copies?.get(id)
         const notice = entry && !restoresComment(id) ? noticeOf(id, entry.source) : null
-        if (!notice || notice.nextElementSibling !== host) host.remove()
+        if (!madeHosts.has(host) || !notice || notice.nextElementSibling !== host) host.remove()
     })
     for (const [id, entry] of copies || []) {
         if (restoresComment(id)) continue
         const notice = noticeOf(id, entry.source)
-        if (!notice || notice.nextElementSibling?.matches(`.${COPY_CLASS}[${COPY_ATTR}="${id}"]`)) continue
-        notice.after(copyHost(entry.copy, entry.source))
+        const next = notice?.nextElementSibling
+        if (!notice || (next && madeHosts.has(next) && next.getAttribute(COPY_ATTR) === String(id))) continue
+        const host = copyHost(entry.copy, entry.source)
+        madeHosts.add(host)
+        notice.after(host)
     }
 }
 
