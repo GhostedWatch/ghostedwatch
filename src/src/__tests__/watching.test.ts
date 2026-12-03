@@ -32,6 +32,7 @@ import { runOtherCycle, runSourceCycle, watchOtherFromPage } from '../other'
 import { beginCheck, endCheck, getLogLines } from '../diaglog'
 import {
     getRemoved,
+    addRemovedRecord,
     addOtherItem,
     removeOtherItem,
     addSource,
@@ -264,26 +265,33 @@ describe("a watched comment its author deletes", () => {
         expect(w.deleted).toBe(true)
     })
 
-    it('a removal recorded before the deletion keeps its record but loses the words', async () => {
+    it('a removal recorded before the deletion stays a removal, its record and words kept', async () => {
         store.local.other_items = { 5: item({ text: 'words a moderator removed' }) }
         respond = async () => thread(1, [{ id: 5, is_removed: true, removal_source: 'moderator', raw_content: '' }])
         for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) await runOtherCycle(ORIGIN)
-        expect((await getRemoved())['5'].text).toBe('words a moderator removed')
+        const before = (await getRemoved())['5']
+        expect(before.text).toBe('words a moderator removed')
 
+        // a moderator removed it, then its author deleted it: still a moderator's removal
         respond = async () => thread(1, [{ id: 5, ...deletedShape }])
-        const r = await runOtherCycle(ORIGIN)
-        expect(r.removed).toEqual([])
-        expect(r.reapproved).toEqual([])
-        const rec = (await getRemoved())['5']
-        expect(rec.text).toBe('')
-        expect(rec.status).toBe('deleted')
-        expect((await getOtherItems())['5'].text).toBe('')
+        for (let i = 0; i < 3; i++) {
+            beginCheck()
+            expect(await runOtherCycle(ORIGIN)).toEqual({ removed: [], reapproved: [] })
+            await endCheck()
+        }
+        expect((await getRemoved())['5']).toEqual(before)
+        expect((await getOtherItems())['5']).toMatchObject({ text: 'words a moderator removed', recorded: true, deleted: true })
+        expect((await getLogLines()).filter(line => line.includes('deleted by their authors'))).toEqual([])
     })
 
-    it('notes the deletion in the log once, not at every check after', async () => {
-        store.local.other_items = { 5: item({ text: 'words a moderator removed' }) }
+    it('a removal re-approved before the deletion loses its words, noted in the log once', async () => {
+        store.local.other_items = { 5: item({ text: 'words a moderator removed, then approved' }) }
         respond = async () => thread(1, [{ id: 5, is_removed: true, removal_source: 'moderator', raw_content: '' }])
         for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) await runOtherCycle(ORIGIN)
+        respond = async () => thread(1, [{ id: 5 }])
+        for (let i = 0; i < REAPPROVAL_CONFIRM_THRESHOLD; i++) await runOtherCycle(ORIGIN)
+        expect((await getRemoved())['5'].reapproved_utc).toBeTruthy()
+
         respond = async () => thread(1, [{ id: 5, ...deletedShape }])
         for (let i = 0; i < 3; i++) {
             beginCheck()
@@ -292,6 +300,9 @@ describe("a watched comment its author deletes", () => {
         }
         const noted = (await getLogLines()).filter(line => line.includes('deleted by their authors'))
         expect(noted).toHaveLength(1)
+        const rec = (await getRemoved())['5']
+        expect([rec.text, rec.status]).toEqual(['', 'deleted'])
+        expect((await getOtherItems())['5'].text).toBe('')
     })
 
     it("a whole-post watch doesn't follow a comment its author deleted", async () => {
@@ -324,6 +335,25 @@ describe("a watched comment its author deletes", () => {
         const src = (await getSources())['user:alice']
         expect(src.items['40'].text).toBe('')
         expect(src.items['40'].deleted).toBe(true)
+    })
+
+    it("a watched user's removal that comes back deleted keeps its record and words", async () => {
+        await addSource('user', 'alice')
+        const raw = (over: Record<string, unknown>) => ({ id: 40, uuid: 'u40', parent_id: 1, parent_uuid: 'p1', comment_parent_id: 0, community: 'TheDonald', created: 5, author: 'alice', raw_content: 'hello', ...over })
+        const older = raw({ id: 41, uuid: 'u41', created: 4 })
+        respond = async () => ({ content: [raw({}), older] })
+        await runSourceCycle(ORIGIN)
+        respond = async () => ({ content: [raw({ raw_content: '', is_removed: true, removal_source: 'moderator' }), older] })
+        const removed: number[] = []
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) removed.push(...(await runSourceCycle(ORIGIN)).removed.map(w => w.id))
+        expect(removed).toEqual([40])
+        const before = (await getRemoved())['40']
+        expect(before.text).toBe('hello')
+
+        respond = async () => ({ content: [raw({ ...deletedShape }), older] })
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD + 1; i++) expect(await runSourceCycle(ORIGIN)).toEqual({ removed: [], reapproved: [] })
+        expect((await getRemoved())['40']).toEqual(before)
+        expect((await getSources())['user:alice'].items['40']).toMatchObject({ text: 'hello', recorded: true, deleted: true })
     })
 })
 
@@ -542,6 +572,43 @@ describe("a watched user's or feed's item that leaves the listing", () => {
         const rec = (await getRemoved())['41']
         expect(rec.text).toBe('words 41')
         expect(rec.status).toBe('publicly_removed')
+    })
+
+    it('a removal recorded from its absence alone, before Watch read pages, is none once its page shows it deleted', async () => {
+        await addSource('feed', 'TheDonald')
+        site(feed(10, 11, 12))
+        await runSourceCycle(ORIGIN)
+        // as Watch recorded it before it read pages: from the absence alone, no source
+        const sources = await getSources()
+        const w = sources['feed:thedonald'].items['11']
+        sources['feed:thedonald'].items['11'] = { ...w, is_removed: true, removal_count: REMOVAL_CONFIRM_THRESHOLD, recorded: true }
+        store.local.watch_sources = sources
+        await addRemovedRecord({
+            id: 11,
+            uuid: 'u11',
+            type: 'post',
+            post_uuid: 'u11',
+            community: 'TheDonald',
+            title: 'title 11',
+            text: 'words 11',
+            text_loading: false,
+            status: 'publicly_removed',
+            removal_source: '',
+            created: 11,
+            observed_utc: 1,
+            unseen: true,
+            source: 'other',
+            author: 'op',
+            audited: true,
+            hidden: true,
+        })
+
+        site(feed(10, 12), { 11: deletedPostPage(11) })
+        expect(await cycles(2)).toEqual({ removed: [], reapproved: [] })
+        expect(pageReads(11)).toBe(1)
+        const rec = (await getRemoved())['11']
+        expect([rec.title, rec.text, rec.status]).toEqual(['', '', 'deleted'])
+        expect(await feedItem(11)).toMatchObject({ recorded: false, deleted: true, title: '', text: '' })
     })
 
     it('an item already known deleted leaves the listing without a read or an alert', async () => {

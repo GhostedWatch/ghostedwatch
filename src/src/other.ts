@@ -115,8 +115,9 @@ export function observe(item: { is_removed?: unknown; is_deleted?: unknown; remo
 
 // Pure transition for one watched-comment observation (unit-tested). 'unknown'
 // (incomplete tree / fetch failed) is inconclusive and changes nothing. 'deleted' (its
-// author deleted it) is no removal and no re-approval: the words go, at once, and
-// nothing is alerted.
+// author deleted it) is no removal and no re-approval, and nothing is alerted: the words
+// go, at once, unless a removal was recorded first. That one stays a moderator's
+// removal, words and all, and any re-approval streak ends there.
 export function applyOtherObservation(
     prev: OtherItem,
     observed: OtherObservation,
@@ -124,7 +125,9 @@ export function applyOtherObservation(
 ): { next: OtherItem; newlyRemoved: boolean; newlyReapproved: boolean } {
     if (observed === 'unknown') return { next: prev, newlyRemoved: false, newlyReapproved: false }
     if (observed === 'deleted') {
-        const next: OtherItem = { ...prev, text: '', title: '', deleted: true, is_removed: false, removal_count: 0, visible_count: 0 }
+        const next: OtherItem = prev.recorded
+            ? { ...prev, deleted: true, is_removed: true, visible_count: 0 }
+            : { ...prev, text: '', title: '', deleted: true, is_removed: false, removal_count: 0, visible_count: 0 }
         return { next, newlyRemoved: false, newlyReapproved: false }
     }
     const observedRemoved = observed === 'removed' || observed === 'absent'
@@ -188,7 +191,8 @@ interface Outcomes {
     alreadyRemoved: Record<string, RemovedRecord>
     removed: Array<{ w: OtherItem; hidden: boolean }>
     reapproved: OtherItem[]
-    // ids whose recorded removal its author has since deleted: the record loses its words
+    // ids its author deleted while not recorded as removed, whose removal record (one
+    // since re-approved) still has its words: the record loses them
     deleted: number[]
 }
 
@@ -208,9 +212,10 @@ function foldInto(
     const prevRec = out.alreadyRemoved[String(w.id)]
     if (observed === 'deleted') {
         // even a muted item gives up the words its author deleted, once: a record
-        // already without them isn't noted again at every check
+        // already without them isn't noted again at every check. A recorded removal
+        // keeps its words, and so does its record.
         items[String(w.id)] = applyOtherObservation(w, 'deleted').next
-        if (keepsDeletedWords(prevRec)) out.deleted.push(w.id)
+        if (!w.recorded && keepsDeletedWords(prevRec)) out.deleted.push(w.id)
         return
     }
     if (w.muted) return
@@ -413,16 +418,17 @@ export function readOwnPage(type: ItemType, id: number, data: PostThreadResponse
 const pageReadUrgent = (w: OtherItem): boolean =>
     w.checked_at === undefined || (w.recorded ? w.visible_count > 0 : w.removal_count > 0)
 
+// A removal recorded from its absence alone, as Watch did before it read pages: the
+// listing couldn't say whether its author had deleted it instead. Its one page read says.
+const absenceOnly = (w: OtherItem): boolean => w.recorded && !w.removal_source && w.checked_at === undefined
+
 // Is the page of an item missing from its listing due a read? Not when its author deleted
 // it: that's settled. Nor when it's a known removal with no re-approval to confirm: its
-// author deleting it afterwards leaves it a moderator's removal, so a read could only
-// take its words down, and a re-approval puts it back in its listing. Known means the
-// data named its source, or its page was read: a removal recorded from an absence alone,
-// as Watch did before it read pages, gets its one read. Otherwise when the read is
-// urgent, or SOURCE_RECHECK_MS after the last one (a time ahead of now means the clock
-// went back).
-const knownRemoval = (w: OtherItem): boolean =>
-    w.recorded && !(w.visible_count > 0) && (!!w.removal_source || w.checked_at !== undefined)
+// page can't change it, as its author deleting it afterwards leaves it a moderator's
+// removal and a re-approval puts it back in its listing. Known means the data named its
+// source, or its page was read. Otherwise when the read is urgent, or SOURCE_RECHECK_MS
+// after the last one (a time ahead of now means the clock went back).
+const knownRemoval = (w: OtherItem): boolean => w.recorded && !(w.visible_count > 0) && !absenceOnly(w)
 export function pageReadDue(w: OtherItem, now: number): boolean {
     if (w.deleted || w.muted) return false
     if (knownRemoval(w)) return false
@@ -560,10 +566,14 @@ function foldSource(src: WatchSource, items: OtherItem[], pages: Map<number, Pag
         if (!folded.has(it.id)) foldInto(src.items, w, it.deleted ? 'deleted' : it.is_removed ? 'removed' : 'live', it.removal_source, out, folded)
     }
     // items that left the listing: their pages say removed, deleted, live or unknown (only
-    // the read's time is kept); one whose page wasn't read this time stays as it was
+    // the read's time is kept); one whose page wasn't read this time stays as it was. A
+    // removal recorded from its absence alone that its page shows deleted was its
+    // author's deletion all along, as far as anyone can tell: no removal.
     for (const w of missingFromListing(src, items)) {
         const page = pages.get(w.id)
-        if (page) foldInto(src.items, { ...w, checked_at: now }, page.observed, page.source, out, folded)
+        if (!page) continue
+        const was = page.observed === 'deleted' && absenceOnly(w) ? { ...w, recorded: false } : w
+        foldInto(src.items, { ...was, checked_at: now }, page.observed, page.source, out, folded)
     }
     // cap items per source (keep the most recent)
     const kept = Object.values(src.items)

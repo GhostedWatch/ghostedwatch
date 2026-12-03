@@ -100,7 +100,8 @@ export interface OtherItem {
     // a comment the user stopped watching inside a whole-post watch: kept, so the thread
     // watch doesn't add it back, but never checked or alerted on
     muted?: boolean
-    // its author deleted it: its words are gone from here, and it's no removal
+    // its author deleted it: settled. Its words are gone from here, and it's no removal,
+    // unless a removal was recorded first: that stays a moderator's removal, words and all
     deleted?: boolean
     // a watched user's or feed's item missing from the listing: when its own page was
     // last read; cleared when the listing has it again
@@ -496,8 +497,11 @@ export function addRemovedRecord(rec: RemovedRecord): Promise<void> {
 // deleted: what forgetDeletedWords has left to do once its author deletes the item
 export const keepsDeletedWords = (r: RemovedRecord | undefined): r is RemovedRecord =>
     !!r && r.source === 'other' && !(r.status === 'deleted' && !r.text && !r.title)
-// Watched items their authors deleted after a removal was recorded: the record stays,
-// marked deleted, without the words, which are never shown once an author deletes them.
+// Watched items their authors deleted while no removal stood: one re-approved since its
+// removal was recorded, or one whose removal was recorded from an absence its page
+// shows was a deletion. The record stays, marked deleted, without the words, which are
+// never shown once an author deletes them. (A removal that stands when its author
+// deletes the item keeps its record as it is.)
 export function forgetDeletedWords(ids: number[]): Promise<void> {
     if (ids.length === 0) return Promise.resolve()
     return updateRemoved(map => {

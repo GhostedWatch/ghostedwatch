@@ -82,7 +82,7 @@ describe('applyOtherObservation (watched-comment transition)', () => {
     })
 })
 
-describe('author deletions (never shown, never a removal)', () => {
+describe('author deletions (never shown, never a removal, a recorded removal aside)', () => {
     // as measured 2026-12-02: a deletion can carry is_removed too
     const bothFlags = { is_removed: true, is_deleted: true, removal_source: 'deleted' }
 
@@ -109,13 +109,26 @@ describe('author deletions (never shown, never a removal)', () => {
         expect(w.recorded).toBe(false)
     })
 
-    it('a deletion after a recorded removal is no re-approval', () => {
-        let w = base()
+    it('a removal recorded before its author deleted it stays a removal, words and all', () => {
+        let w = base({ title: 'a title', text: 'words a moderator removed' })
         for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) w = applyOtherObservation(w, 'removed', 'moderator').next
         expect(w.recorded).toBe(true)
         const r = applyOtherObservation(w, 'deleted')
+        expect(r.newlyRemoved).toBe(false)
         expect(r.newlyReapproved).toBe(false)
-        expect(r.next.text).toBe('')
+        expect(r.next).toMatchObject({ text: 'words a moderator removed', title: 'a title', recorded: true, is_removed: true, removal_source: 'moderator', deleted: true })
+        // settled: its page is never read again
+        expect(pageReadDue(r.next, 10 * SOURCE_RECHECK_MS)).toBe(false)
+    })
+
+    it('a deletion ends a re-approval streak: the removal stands', () => {
+        let w = base()
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) w = applyOtherObservation(w, 'removed', 'moderator').next
+        w = applyOtherObservation(w, 'live').next
+        expect(w.visible_count).toBe(1)
+        const r = applyOtherObservation(w, 'deleted')
+        expect(r.newlyReapproved).toBe(false)
+        expect(r.next).toMatchObject({ recorded: true, is_removed: true, visible_count: 0, text: 'hi' })
     })
 })
 
