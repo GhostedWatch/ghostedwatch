@@ -188,8 +188,9 @@ export class PageView {
                 return
             }
             case 'show':
-                // Watch's "Restored text" shows a comment with a removal record that has words
-                if (restoresComment(id) || this.copies.has(id) || this.asking.has(id)) return
+                // Asked even when Watch's "Restored text" shows it (watchShows), so its copy
+                // notes the removal it showed for and shows once its author deletes it
+                if (this.copies.has(id) || this.asking.has(id)) return
                 this.toAsk.set(id, { edited: c.is_edited === true, source: String(c.removal_source) })
                 return
             case 'held':
@@ -444,6 +445,10 @@ const afterAnchor = (anchor: Element, build: string) => {
     while (isOtherBuilds(next, build)) next = next!.nextElementSibling
     return next
 }
+// Watch's "Restored text" shows a comment with a removal record that has words, so no
+// copy shows beside it, but not one its author deleted since: the site draws that one
+// with no link for Watch to find (highlight.ts), so its copy shows instead
+const watchShows = (id: number, entry: Shown) => !entry.deleted && restoresComment(id)
 export function placeCopies() {
     if (view && postOfPath(window.location.pathname) !== view.post) stopView()
     const build = api.runtime.id
@@ -452,11 +457,11 @@ export function placeCopies() {
         if (host.getAttribute(COPY_BY_ATTR) !== build) return
         const id = Number(host.getAttribute(COPY_ATTR))
         const entry = copies?.get(id)
-        const anchor = entry && !restoresComment(id) ? anchorOf(id, entry) : null
+        const anchor = entry && !watchShows(id, entry) ? anchorOf(id, entry) : null
         if (!madeHosts.has(host) || !anchor || afterAnchor(anchor, build) !== host) host.remove()
     })
     for (const [id, entry] of copies || []) {
-        if (restoresComment(id)) continue
+        if (watchShows(id, entry)) continue
         const anchor = anchorOf(id, entry)
         const next = anchor && afterAnchor(anchor, build)
         if (!anchor || (next && madeHosts.has(next) && next.getAttribute(COPY_ATTR) === String(id))) continue

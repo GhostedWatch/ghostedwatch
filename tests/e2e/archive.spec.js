@@ -3,7 +3,8 @@
 // and draws them in the site's comment blocks. Read once while they're live, then
 // again after a ban took one down and its author deleted another: the kept copy shows
 // right under the site's notice, labeled, and the deleted comment's copy is dropped.
-// A copy that showed for a ban stays, and shows, once its author deletes the comment.
+// A copy that showed for a ban stays, and shows, once its author deletes the comment,
+// even one Watch's restored text showed in its place before.
 // Off (the default), nothing is kept and no database is made. And a 3,000-comment
 // thread costs the page about the same with the archive on as off.
 import { test, expect } from './fixtures.js'
@@ -320,6 +321,62 @@ test.describe('personal archive (offline)', () => {
         await expect.poll(() => hostsOnPage(thread), { timeout: 15000 }).toEqual([
             { id: bob.id, after: 'deleted 12 points 1 hour ago', inBlock: `comment-${bob.id}` },
         ])
+        expect(await keptCount(options)).toBe(2)
+    })
+
+    test('leaves a watched removal to Watch’s restored text, and shows its copy once its author deletes it', async ({
+        context,
+        extensionId,
+    }) => {
+        const bob = comment(9_400_001, 'bob', 'bob said this before the ban')
+        const dave = comment(9_400_002, 'dave', 'a reply to bob', { comment_parent_id: bob.id, in_reply_to_id: bob.id })
+        const served = await serveThread(context, [{ ...bob, child_ids: [dave.id] }, dave])
+        const options = await optionsPage(context, extensionId)
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true')
+
+        const thread = await context.newPage()
+        await thread.goto(THREAD)
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(2)
+
+        // bob is banned, and Watch, watching him, recorded the removal with his words
+        await options.evaluate(
+            rec => chrome.storage.local.set({ removed: { [rec.id]: rec } }),
+            {
+                id: bob.id,
+                uuid: bob.uuid,
+                type: 'comment',
+                post_uuid: POST_UUID,
+                community: 'TheDonald',
+                title: '',
+                text: 'bob said this before the ban',
+                text_loading: false,
+                status: 'publicly_removed',
+                removal_source: 'nuke',
+                created: bob.created,
+                observed_utc: Date.now(),
+                unseen: false,
+                source: 'other',
+                author: 'bob',
+            },
+        )
+        served.comments = [banned({ ...bob, child_ids: [dave.id] }), dave]
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        // Watch's restored text shows it, and no copy beside it
+        await expect(thread.locator(`#comment-${bob.id} .ghostedwatch-recovered`)).toBeVisible({ timeout: 15000 })
+        await thread.waitForTimeout(3000)
+        expect(await hostsOnPage(thread)).toEqual([])
+
+        // bob deletes it: Watch has no link to find in the deleted block, so the copy shows
+        served.comments = [deleted(banned({ ...bob, child_ids: [dave.id] })), dave]
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => hostsOnPage(thread), { timeout: 15000 }).toEqual([
+            { id: bob.id, after: 'deleted 12 points 1 hour ago', inBlock: `comment-${bob.id}` },
+        ])
+        expect((await copyOf(thread, bob.id)).text).toContain('bob said this before the ban')
         expect(await keptCount(options)).toBe(2)
     })
 

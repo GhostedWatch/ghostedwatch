@@ -37,8 +37,9 @@ export interface RemovedLite {
 
 let removedByUuid = new Map<string, RemovedLite>()
 // The comments whose removal record has words, which "Restored text" shows: the
-// personal archive shows no copy beside one (archive-page.ts). By id, from the
-// records themselves, not from what's on the page.
+// personal archive shows no copy beside one (archive-page.ts) until its author deletes
+// it, as this can't mark that block. By id, from the records themselves, not from
+// what's on the page.
 let restoredCommentIds = new Set<number>()
 let observer: MutationObserver | null = null
 

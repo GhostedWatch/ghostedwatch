@@ -260,7 +260,7 @@ describe('a page view’s thread data', () => {
         expect(of(ARCHIVE_DROP)).toEqual([])
     })
 
-    it('asks no copy of a comment whose removal record has words, which Watch restores', async () => {
+    it('asks about a comment Watch restores too, so its copy notes the removal it showed for', async () => {
         setRemovedSet([
             { id: 2, uuid: idToUuid(2), type: 'comment', community: 'TheDonald', removal_source: 'nuke', text: 'Watched words' },
             { id: 3, uuid: idToUuid(3), type: 'comment', community: 'TheDonald', removal_source: 'nuke', text: '' },
@@ -268,7 +268,12 @@ describe('a page view’s thread data', () => {
         const view = newView()
         view.receive({ kind: 'post', at: NOW, body: thread([removed(2), removed(3)]) })
         await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 100)
-        expect(of(ARCHIVE_SHOW).map(m => m.asks)).toEqual([[{ id: 3, edited: false, source: 'nuke' }]])
+        expect(of(ARCHIVE_SHOW).map(m => m.asks)).toEqual([
+            [
+                { id: 2, edited: false, source: 'nuke' },
+                { id: 3, edited: false, source: 'nuke' },
+            ],
+        ])
     })
 
     it('keeps at most 3,000 comments of a page view, in batches of 100, each sent once', async () => {
