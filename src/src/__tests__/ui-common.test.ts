@@ -59,5 +59,7 @@ describe('the personal archive’s usage line', () => {
         expect(archiveUsageLine(90_000, 250 * 1024 * 1024)).toBe('90,000 comments, 250 MB')
         // Just under a megabyte reads as one, never "1,024 KB"
         expect(archiveUsageLine(9, 1023 * 1024)).toBe('9 comments, 1.0 MB')
+        // A store that couldn't be read
+        expect(archiveUsageLine(null, null)).toBe('Couldn’t be counted just now')
     })
 })

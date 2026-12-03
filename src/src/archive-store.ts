@@ -169,11 +169,22 @@ const applyChanges = async (threads: IDBObjectStore, changes: Map<number, Thread
 // What a thread page loaded. A later read replaces the words, the score and the
 // edited mark, so an author's edits are respected, and keeps when it was first
 // seen. An earlier read arriving late changes only the times. A record never
-// moves to another post, since a comment's post never changes. Returns how many
+// moves to another post, since a comment's post never changes. A thread keeps at
+// most threadCapBytes: past that, a new comment or longer words are left out, so
+// one page's data can't push every other thread out of the cap. Returns how many
 // it kept.
-export const keepComments = (comments: PageComment[]): Promise<number> =>
+export const keepComments = (comments: PageComment[], threadCapBytes = Infinity): Promise<number> =>
     inTransaction('readwrite', async (store, threads) => {
         const changes = new Map<number, ThreadChange>()
+        // Each thread's bytes as stored, read once, and what this batch adds
+        const storedBytes = new Map<number, number>()
+        const threadBytes = async (post: number) => {
+            if (!storedBytes.has(post)) {
+                const thread: KeptThread | undefined = await request(threads.get(post))
+                storedBytes.set(post, thread?.bytes || 0)
+            }
+            return storedBytes.get(post)! + (changes.get(post)?.bytes || 0)
+        }
         let kept = 0
         for (const { seen, ...comment } of comments) {
             const was: KeptComment | undefined = await request(store.get(comment.id))
@@ -197,12 +208,16 @@ export const keepComments = (comments: PageComment[]): Promise<number> =>
                 bytes: 0,
             }
             record.bytes = sizeOf(record)
+            const grows = record.bytes - (was?.bytes || 0)
+            if (grows > 0 && threadCapBytes < Infinity && (await threadBytes(comment.post)) + grows > threadCapBytes) {
+                continue
+            }
             store.put(record)
             addChange(changes, comment.post, {
                 community: comment.community,
                 lastVisit: seen,
                 count: was ? 0 : 1,
-                bytes: record.bytes - (was?.bytes || 0),
+                bytes: grows,
             })
             kept++
         }
@@ -210,24 +225,33 @@ export const keepComments = (comments: PageComment[]): Promise<number> =>
         return kept
     })
 
-// The copies kept under this post of the removed comments a page asks about, each
-// now shown, so its age counts from now. A copy saved unedited of a comment the
-// data now marks edited is held back: its author changed those words before the
-// removal.
-export const showCopies = (post: number, asks: CopyAsk[], now: number): Promise<KeptComment[]> =>
-    inTransaction('readwrite', async (store, threads) => {
-        const shown: KeptComment[] = []
+// The copies kept under this post of the removed comments a page asks about. A
+// copy saved unedited of a comment the data now marks edited is held back: its
+// author changed those words before the removal. Each shown copy's age then counts
+// from now, in a write of its own, so a full disk that refuses it still shows them.
+export const showCopies = async (post: number, asks: CopyAsk[], now: number): Promise<KeptComment[]> => {
+    const shown = await inTransaction('readonly', async store => {
+        const found: KeptComment[] = []
         for (const ask of asks) {
             const kept: KeptComment | undefined = await request(store.get(ask.id))
             if (kept?.post !== post) continue
             if (ask.edited && !kept.edited) continue
-            kept.lastSeen = Math.max(kept.lastSeen, now)
-            store.put(kept)
-            shown.push(kept)
+            found.push(kept)
         }
-        if (shown.length)
-            await applyChanges(threads, new Map([[post, { community: '', lastVisit: now, count: 0, bytes: 0 }]]))
-        return shown
+        return found
+    })
+    if (shown.length) await markShown(post, shown.map(kept => kept.id), now).catch(() => {})
+    return shown
+}
+const markShown = (post: number, ids: number[], now: number) =>
+    inTransaction('readwrite', async (store, threads) => {
+        for (const id of ids) {
+            const kept: KeptComment | undefined = await request(store.get(id))
+            if (kept?.post !== post || kept.lastSeen >= now) continue
+            kept.lastSeen = now
+            store.put(kept)
+        }
+        await applyChanges(threads, new Map([[post, { community: '', lastVisit: now, count: 0, bytes: 0 }]]))
     })
 
 // Drops the copies kept under this post of the comments asked about. Returns how

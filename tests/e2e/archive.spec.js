@@ -233,6 +233,30 @@ test.describe('personal archive (offline)', () => {
             .toBe(true)
         expect(await hostsOnPage(thread)).toEqual([{ id: bob.id, after: BAN_NOTICE, inBlock: `comment-${bob.id}` }])
 
+        // Another build on the page (a store install beside a dev build) puts its own
+        // copy under the notice: each leaves the other's alone, and nothing moves
+        await thread.evaluate(id => {
+            const ours = document.querySelector(`[data-ghostedwatch-copy="${id}"]`)
+            const theirs = document.createElement('div')
+            theirs.className = 'ghostedwatch-copy'
+            theirs.setAttribute('data-ghostedwatch-copy', String(id))
+            theirs.setAttribute('data-ghostedwatch-copy-by', 'another-build')
+            ours.previousElementSibling.after(theirs)
+            window.__copyMoves = 0
+            new MutationObserver(records => {
+                for (const r of records)
+                    for (const n of [...r.addedNodes, ...r.removedNodes])
+                        if (n.classList?.contains('ghostedwatch-copy')) window.__copyMoves++
+            }).observe(document.getElementById('comments'), { childList: true, subtree: true })
+        }, bob.id)
+        await thread.waitForTimeout(1500)
+        expect(await thread.evaluate(() => window.__copyMoves)).toBe(0)
+        expect(await hostsOnPage(thread)).toEqual([
+            { id: bob.id, after: BAN_NOTICE, inBlock: `comment-${bob.id}` },
+            { id: bob.id, after: '', inBlock: `comment-${bob.id}` },
+        ])
+        await thread.evaluate(() => document.querySelector('[data-ghostedwatch-copy-by="another-build"]').remove())
+
         // Turned off, the copy leaves the open page at once
         await options.getByRole('switch', { name: SWITCH }).click()
         await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'false')

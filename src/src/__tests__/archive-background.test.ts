@@ -42,6 +42,7 @@ import {
     archiveSettingsChanged,
     pruneArchiveDaily,
     _resetArchiveBackground,
+    _archiveLimits,
 } from '../archive-background'
 import { postOf } from '../thread-address'
 import { closeArchiveStore, keepComments, archiveUsage } from '../archive-store'
@@ -531,6 +532,24 @@ describe('the switch and Clear', () => {
         expect((await getArchiveSettings()).on).toBe(true)
         expect(logLines().some(line => line.endsWith('personal archive: cleared'))).toBe(true)
     })
+
+    it('answers with the settings when the copies can’t be read, so it can still be turned off', async () => {
+        await turnOn()
+        closeArchiveStore()
+        vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+            throw new DOMException('broken', 'UnknownError')
+        })
+        expect(await send({ action: ARCHIVE_USAGE }, fromOptions())).toMatchObject({
+            ok: true,
+            comments: null,
+            bytes: null,
+            settings: { on: true },
+        })
+        expect(await send({ action: ARCHIVE_SET, on: false }, fromOptions())).toMatchObject({
+            ok: true,
+            settings: { on: false },
+        })
+    })
 })
 
 describe('room on a full disk', () => {
@@ -582,6 +601,54 @@ describe('room on a full disk', () => {
         failPuts = 1
         expect(await save([comment(6)])).toEqual({ ok: false, error: 'not saved' })
         expect(await usage()).toBe(2)
+    })
+
+    it('counts a save that kept nothing as no save getting through', async () => {
+        await turnOn()
+        const now = Date.now()
+        await save([1, 2].map(id => comment(id, { ...of(OTHER), seen: now - 2 * 60 * MINUTE })), fromPage(THREAD(OTHER)))
+        await save([3, 4].map(id => comment(id, { seen: now - 60 * MINUTE })))
+        failPuts = 2
+        expect(await save([comment(5)])).toEqual({ ok: false, error: 'not saved' })
+        expect(await usage()).toBe(2)
+        // A thread this tab never showed: nothing written
+        expect(await save([comment(6, of(777777))])).toEqual({ ok: true, kept: 0 })
+        failPuts = 1
+        expect(await save([comment(7)])).toEqual({ ok: false, error: 'not saved' })
+        expect(await usage()).toBe(2)
+    })
+})
+
+describe('the cap', () => {
+    const limits = { ..._archiveLimits }
+    afterEach(() => {
+        Object.assign(_archiveLimits, limits)
+    })
+    // What one comment of these takes, kept in the other thread an hour before the rest
+    const oneComment = async () => {
+        await save([comment(1, { ...of(OTHER), seen: Date.now() - 2 * 60 * MINUTE })], fromPage(THREAD(OTHER)))
+        return ((await send({ action: ARCHIVE_USAGE }, fromOptions())) as unknown as { bytes: number }).bytes
+    }
+
+    it('keeps no more of one thread than its share, so its page can’t push the others out', async () => {
+        await turnOn()
+        const one = await oneComment()
+        _archiveLimits.threadBytes = Math.floor(one * 3.5)
+        expect(await save([2, 3, 4, 5, 6].map(id => comment(id)))).toEqual({ ok: true, kept: 3 })
+        expect(await usage()).toBe(4)
+    })
+
+    it('prunes the threads opened longest ago once the copies pass the cap', async () => {
+        await turnOn()
+        const one = await oneComment()
+        _resetArchiveBackground()
+        _archiveLimits.capBytes = one * 3
+        expect(await save([2, 3, 4].map(id => comment(id, { seen: Date.now() - 60 * MINUTE })))).toEqual({
+            ok: true,
+            kept: 3,
+        })
+        // Four comments over a cap of three: the other thread, opened first, went
+        expect(await usage()).toBe(3)
     })
 })
 

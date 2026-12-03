@@ -11,7 +11,7 @@ import { siteRemovalText } from './removal-sources'
 import { childContaining, ownPermalink, onPagePass, restoresComment } from './highlight'
 import { postOfPath } from './thread-address'
 import { idToUuid } from './win-api'
-import { COPY_ATTR, COPY_CLASS, copyHost } from './archive-copy'
+import { COPY_ATTR, COPY_BY_ATTR, COPY_CLASS, copyHost } from './archive-copy'
 import {
     ARCHIVE_STATE,
     ARCHIVE_SAVE,
@@ -357,21 +357,32 @@ function noticeOf(id: number, source: string): Element | null {
 // each pass of the page observer (highlight.ts), and when copies change. A pass with
 // nothing to do changes nothing on the page.
 // The hosts this script made. One the site drew again from the page's markup has the
-// class and the id but none of the copy, so it's taken down and the copy put back.
+// class, the id and this build's mark but none of the copy, so it's taken down and
+// the copy put back. Another build's hosts (a store install beside a dev build) are
+// that build's to place: left alone, and looked past.
 const madeHosts = new WeakSet<Element>()
+const isOtherBuilds = (el: Element | null, build: string) =>
+    !!el && el.classList.contains(COPY_CLASS) && el.getAttribute(COPY_BY_ATTR) !== build
+const afterNotice = (notice: Element, build: string) => {
+    let next = notice.nextElementSibling
+    while (isOtherBuilds(next, build)) next = next!.nextElementSibling
+    return next
+}
 export function placeCopies() {
     if (view && postOfPath(window.location.pathname) !== view.post) stopView()
+    const build = api.runtime.id
     const copies = view?.copies
     document.querySelectorAll<HTMLElement>(`.${COPY_CLASS}`).forEach(host => {
+        if (host.getAttribute(COPY_BY_ATTR) !== build) return
         const id = Number(host.getAttribute(COPY_ATTR))
         const entry = copies?.get(id)
         const notice = entry && !restoresComment(id) ? noticeOf(id, entry.source) : null
-        if (!madeHosts.has(host) || !notice || notice.nextElementSibling !== host) host.remove()
+        if (!madeHosts.has(host) || !notice || afterNotice(notice, build) !== host) host.remove()
     })
     for (const [id, entry] of copies || []) {
         if (restoresComment(id)) continue
         const notice = noticeOf(id, entry.source)
-        const next = notice?.nextElementSibling
+        const next = notice && afterNotice(notice, build)
         if (!notice || (next && madeHosts.has(next) && next.getAttribute(COPY_ATTR) === String(id))) continue
         const host = copyHost(entry.copy, entry.source)
         madeHosts.add(host)

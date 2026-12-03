@@ -7,7 +7,6 @@ import { beginCheck, endCheck, errorText, logEvent, note } from './src/diaglog'
 import { isArchiveAction } from './src/archive-messages'
 import {
     handleArchiveMessage,
-    noteTabAddress,
     forgetTab,
     archiveSettingsChanged,
     pruneArchiveDaily,
@@ -299,11 +298,9 @@ api.alarms.onAlarm.addListener(alarm => {
     }
 })
 
-// Where each tab goes, so a page's saves are kept only for the thread it showed
-// (archive-background.ts); nothing is noted while the archive is off
-api.tabs.onUpdated.addListener((_tabId: number, _info: unknown, tab: chrome.tabs.Tab) => {
-    noteTabAddress(tab, tab.url).catch(() => {})
-})
+// A closed tab's threads are forgotten (archive-background.ts). Where a tab goes is
+// heard from its page's own archive messages, not from tabs.onUpdated, which in
+// Chrome would start the stopped worker at every change of every tab.
 api.tabs.onRemoved.addListener((tabId: number) => {
     forgetTab(tabId).catch(() => {})
 })

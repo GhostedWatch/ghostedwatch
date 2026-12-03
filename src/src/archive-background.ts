@@ -52,8 +52,9 @@ import {
 
 const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
-// The most the copies may take; a test lowers it
-export const _archiveLimits = { capBytes: 250 * 1024 * 1024 }
+// The most the copies may take, and the most one thread's may, so one page's data
+// can't push every other thread out of the cap; tests lower them
+export const _archiveLimits = { capBytes: 250 * 1024 * 1024, threadBytes: 20 * 1024 * 1024 }
 // A tab's late batch from the thread it just left still lands for this long
 const PREVIOUS_POST_MS = MINUTE_MS
 const PRUNED_AT_KEY = 'personal_archive_pruned_at'
@@ -98,10 +99,12 @@ const senderOf = (sender: chrome.runtime.MessageSender | undefined): Sender | un
 
 // --- The tabs' threads ---
 
-// Each tab's post now, and the one it showed before, with when it moved. Fed by
-// tabs.onUpdated and by each message's tab. Chrome's worker stops between events,
-// so it's kept in session storage there too. Firefox's background page keeps its
-// memory, and it has none.
+// Each tab's post now, and the one it showed before, with when it moved, as each
+// message's tab says: a move counts from the page's next message. Not from
+// tabs.onUpdated, which in Chrome would start the stopped worker at every change of
+// every tab, archive on or off. Chrome's worker stops between events, so it's kept
+// in session storage there too. Firefox's background page keeps its memory, and it
+// has none.
 type TabPost = { post: number; previous?: number; movedAt?: number }
 let tabPosts: Record<string, TabPost> = {}
 let tabPostsLoaded: Promise<void> | undefined
@@ -342,7 +345,7 @@ export const handleArchiveMessage = async (request: any, rawSender: chrome.runti
     if (!ARCHIVE_PAGE_ACTIONS.includes(action)) return FORBIDDEN
     const { tab, url } = sender
     const now = Date.now()
-    // Each message says where its tab is, in case tabs.onUpdated hasn't yet
+    // Each message says where its tab is
     await noteTabAddress(tab, tab.url, now)
     if (!(await currentSettings()).on) return { ok: false, error: 'off' }
     if (action === ARCHIVE_STATE) return { ok: true, on: true }
@@ -369,8 +372,12 @@ export const handleArchiveMessage = async (request: any, rawSender: chrome.runti
 const extensionPageMessage = async (action: unknown, request: any) => {
     if (action === ARCHIVE_USAGE) {
         const now = await currentSettings()
-        // Never turned on: no database to open, so none is made
-        const usage = !now.on && !now.resetAt ? { comments: 0, bytes: 0 } : await archiveUsage()
+        // Never turned on: no database to open, so none is made. A store that can't
+        // be read leaves the counts unknown, and the switch and Clear still answer.
+        const usage =
+            !now.on && !now.resetAt
+                ? { comments: 0, bytes: 0 }
+                : await archiveUsage().catch(() => ({ comments: null, bytes: null }))
         return { ok: true, ...usage, settings: now }
     }
     if (action === ARCHIVE_SET) {
@@ -430,7 +437,7 @@ const save = async (tab: chrome.tabs.Tab & { id: number }, url: string, comments
                     c.author.toLowerCase() !== own,
             )
             if (!fit.length) return 0
-            const saved = await keepComments(fit)
+            const saved = await keepComments(fit, _archiveLimits.threadBytes)
             await keepUnderCap(at)
             return saved
         })
@@ -440,8 +447,11 @@ const save = async (tab: chrome.tabs.Tab & { id: number }, url: string, comments
             if (!isQuotaError(e) || !(await inTurn(makeRoomOnce).catch(() => false))) throw e
             return attempt()
         })
-        roomFound().catch(() => {})
-        if (kept) noteDay({ saved: true })
+        // Only a save that wrote got through: one that kept nothing says nothing of room
+        if (kept) {
+            roomFound().catch(() => {})
+            noteDay({ saved: true })
+        }
         return { ok: true, kept }
     } catch {
         noteDay({ failed: true })

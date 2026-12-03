@@ -149,6 +149,35 @@ describe('the personal archive store', () => {
         )
     })
 
+    it('shows the copies even when a full disk refuses the write that counts their age', async () => {
+        await keepComments([comment(1)])
+        const proto = (globalThis as any).IDBObjectStore.prototype
+        const realPut = proto.put
+        proto.put = function () {
+            throw new DOMException('out of room', 'QuotaExceededError')
+        }
+        try {
+            expect((await showCopies(POST, [{ id: 1, edited: false }], NOW)).map(c => c.id)).toEqual([1])
+        } finally {
+            proto.put = realPut
+        }
+        expect((await stored())[1].lastSeen).toBe(NOW - DAY)
+    })
+
+    it('keeps no more of one thread than its cap: no new comment past it, nor longer words', async () => {
+        await keepComments([comment(1)])
+        const one = (await stored())[1].bytes
+        const cap = one * 3 + Math.floor(one / 2)
+        expect(await keepComments([comment(2), comment(3), comment(4), comment(5, { post: OTHER_POST })], cap)).toBe(3)
+        expect(Object.keys(await stored()).map(Number).sort()).toEqual([1, 2, 3, 5])
+        expect(await archiveUsage()).toMatchObject({ comments: 4 })
+        // A kept comment's longer words are left out too; shorter ones are taken
+        expect(await keepComments([comment(1, { text: 'Words'.repeat(100), seen: NOW })], cap)).toBe(0)
+        expect((await stored())[1].text).toBe('Words')
+        expect(await keepComments([comment(2, { text: 'Word', seen: NOW })], cap)).toBe(1)
+        expect((await stored())[2].text).toBe('Word')
+    })
+
     it('holds back a copy saved unedited of a comment the data now marks edited', async () => {
         await keepComments([comment(1), comment(2, { edited: true })])
         const shown = await showCopies(

@@ -15,8 +15,9 @@ import { ARCHIVE_CLEAR, ARCHIVE_DAYS, ARCHIVE_SET, ARCHIVE_USAGE } from './archi
 import { archiveUsageLine, sendMessage } from './ui-common'
 
 interface ArchiveUsage {
-    comments: number
-    bytes: number
+    // Null when the store couldn't be read: the controls still work from the settings
+    comments: number | null
+    bytes: number | null
     settings: ArchiveSettings
 }
 

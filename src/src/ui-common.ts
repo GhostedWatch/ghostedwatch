@@ -20,8 +20,10 @@ export function sendMessage<T = any>(message: unknown): Promise<T> {
     return api.runtime.sendMessage(message)
 }
 
-// The personal archive's usage line on the options page: "1,234 comments, 3.1 MB"
-export function archiveUsageLine(comments: number, bytes: number): string {
+// The personal archive's usage line on the options page: "1,234 comments, 3.1 MB".
+// Null counts are a store that couldn't be read.
+export function archiveUsageLine(comments: number | null, bytes: number | null): string {
+    if (comments === null || bytes === null) return 'Couldn’t be counted just now'
     if (!(comments > 0)) return 'Nothing saved yet'
     const count = `${comments.toLocaleString('en-US')} ${comments === 1 ? 'comment' : 'comments'}`
     const KB = 1024

@@ -12,6 +12,9 @@ import { fullTimestamp, prettyAgo } from './time'
 
 export const COPY_CLASS = `${NS}-copy`
 export const COPY_ATTR = `data-${NS}-copy`
+// The build that made a host: a store install and a dev build on one page each keep
+// to their own hosts
+export const COPY_BY_ATTR = `data-${NS}-copy-by`
 
 const STYLES = `
 :host { all: initial; display: block; margin: 2px 0 8px; }
@@ -97,6 +100,7 @@ const authorLine = (copy: ShownCopy) => {
 export function copyHost(copy: ShownCopy, source: string): HTMLElement {
     const host = el('div', COPY_CLASS)
     host.setAttribute(COPY_ATTR, String(copy.id))
+    host.setAttribute(COPY_BY_ATTR, api.runtime.id)
     const root = host.attachShadow({ mode: 'closed' })
     const style = document.createElement('style')
     style.textContent = STYLES
