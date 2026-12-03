@@ -178,6 +178,9 @@ interface PostThreadResponse {
     posts?: RemovableItem[] // the post itself carries its own removal state
     comments?: RemovableItem[]
     has_more_entries?: boolean
+    // an answer that's no thread: { status: false, error: '…' }
+    status?: unknown
+    error?: unknown
 }
 
 // Collects what one cycle confirmed, for commitOutcomes.
@@ -385,16 +388,22 @@ async function recordOtherRemoval(w: OtherItem, hidden: boolean): Promise<void> 
 // itself; the item's own page is read, logged out, and its flags decide.
 
 // What an item's own page says about it: the post's page for a post, the comment's
-// permalink thread for a comment. Not on its own page at all: hidden from others entirely.
+// permalink thread for a comment. Not on its own page at all, as a thread without it or
+// the site's answer for a comment it doesn't have says: hidden from others entirely.
+// Any other answer, such as an error, says nothing about the item: unknown.
 export interface PageReading {
-    observed: Exclude<OtherObservation, 'unknown'>
+    observed: OtherObservation
     source: string
 }
+// measured 2026-12-03, logged out
+const COMMENT_NOT_FOUND = 'comment not found'
 export function readOwnPage(type: ItemType, id: number, data: PostThreadResponse): PageReading {
-    const subject =
-        type === 'post'
-            ? (data?.posts || []).find(p => p.id === id) || data?.posts?.[0]
-            : (data?.comments || []).find(c => c.id === id)
+    const list = type === 'post' ? data?.posts : data?.comments
+    if (!Array.isArray(list)) {
+        const notFound = type === 'comment' && data?.status === false && data?.error === COMMENT_NOT_FOUND
+        return { observed: notFound ? 'absent' : 'unknown', source: '' }
+    }
+    const subject = type === 'post' ? list.find(p => p?.id === id) || list[0] : list.find(c => c?.id === id)
     if (!subject) return { observed: 'absent', source: '' }
     return { observed: observe(subject), source: subject.removal_source || '' }
 }
@@ -405,10 +414,14 @@ const pageReadUrgent = (w: OtherItem): boolean =>
     w.checked_at === undefined || (w.recorded ? w.visible_count > 0 : w.removal_count > 0)
 
 // Is the page of an item missing from its listing due a read? Not when its author deleted
-// it: that's settled. Otherwise when the read is urgent, or SOURCE_RECHECK_MS after the
-// last one (a time ahead of now means the clock went back).
+// it: that's settled. Nor when it's a known removal with no re-approval to confirm: its
+// author deleting it afterwards leaves it a moderator's removal, so a read could only
+// take its words down, and a re-approval puts it back in its listing. Otherwise when the
+// read is urgent, or SOURCE_RECHECK_MS after the last one (a time ahead of now means the
+// clock went back).
 export function pageReadDue(w: OtherItem, now: number): boolean {
     if (w.deleted || w.muted) return false
+    if (w.recorded && !(w.visible_count > 0)) return false
     if (pageReadUrgent(w)) return true
     const at = w.checked_at ?? 0
     return now - at >= SOURCE_RECHECK_MS || at > now
@@ -425,7 +438,8 @@ function missingFromListing(src: WatchSource, listed: OtherItem[]): OtherItem[] 
 
 // Read the due pages of items missing from their listings, at most
 // SOURCE_PAGE_READS_PER_CYCLE: the urgent ones first, then the longest unread. An item in
-// two sources is read once. A page that doesn't answer is left out, to be read next check.
+// two sources is read once. A page that doesn't answer is left out, to be read next check;
+// one that answers something else counts as read, and changes nothing else.
 async function readMissingPages(
     origin: string,
     sources: Record<string, WatchSource>,
@@ -541,8 +555,8 @@ function foldSource(src: WatchSource, items: OtherItem[], pages: Map<number, Pag
         }
         if (!folded.has(it.id)) foldInto(src.items, w, it.deleted ? 'deleted' : it.is_removed ? 'removed' : 'live', it.removal_source, out, folded)
     }
-    // items that left the listing: their pages say removed, deleted or live; one whose
-    // page wasn't read this time stays as it was
+    // items that left the listing: their pages say removed, deleted, live or unknown (only
+    // the read's time is kept); one whose page wasn't read this time stays as it was
     for (const w of missingFromListing(src, items)) {
         const page = pages.get(w.id)
         if (page) foldInto(src.items, { ...w, checked_at: now }, page.observed, page.source, out, folded)

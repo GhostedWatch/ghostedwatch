@@ -426,6 +426,8 @@ describe("a watched user's or feed's item that leaves the listing", () => {
     })
 
     it("a post removed from the feed is recorded with its page's source, as a notice others see", async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(1_000_000)
         await addSource('feed', 'TheDonald')
         site(feed(10, 11, 12))
         await runSourceCycle(ORIGIN)
@@ -435,8 +437,10 @@ describe("a watched user's or feed's item that leaves the listing", () => {
         expect(rec.removal_source).toBe('communityFilterPending')
         expect(rec.hidden).toBe(false)
         expect([rec.title, rec.text]).toEqual(['title 11', 'words 11'])
-        // recorded: its page waits SOURCE_RECHECK_MS for the next read
+        // recorded: a known removal's page is never read again
         const reads = pageReads(11)
+        expect((await cycles(2)).removed).toEqual([])
+        vi.setSystemTime(1_000_000 + 2 * SOURCE_RECHECK_MS)
         expect((await cycles(2)).removed).toEqual([])
         expect(pageReads(11)).toBe(reads)
     })
@@ -451,6 +455,23 @@ describe("a watched user's or feed's item that leaves the listing", () => {
         const rec = (await getRemoved())['41']
         expect(rec.hidden).toBe(true)
         expect(rec.text).toBe('words 41')
+    })
+
+    it("records nothing from an answer that isn't the item's page, and reads it again after SOURCE_RECHECK_MS", async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(1_000_000)
+        await addSource('user', 'alice')
+        site(profile(40, 41, 42))
+        await runSourceCycle(ORIGIN)
+        // an error, not the site's answer for a comment it doesn't have
+        site(profile(40, 42), { 41: { status: false, error: 'something else' } })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD + 1)).removed).toEqual([])
+        expect(await getRemoved()).toEqual({})
+        expect(pageReads(41)).toBe(1)
+        vi.setSystemTime(1_000_000 + SOURCE_RECHECK_MS)
+        site(profile(40, 42), { 41: { error: 'comment not found', status: false } })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([41])
+        expect((await getRemoved())['41'].hidden).toBe(true)
     })
 
     it("records nothing while the page doesn't answer, and reads it again each check", async () => {
@@ -501,7 +522,9 @@ describe("a watched user's or feed's item that leaves the listing", () => {
         expect(pageReads(11)).toBe(1 + REMOVAL_CONFIRM_THRESHOLD)
     })
 
-    it('a removal recorded from the profile loses its words when its author deletes it and it leaves', async () => {
+    it('a removal recorded from the profile is never read when it leaves, and keeps its words', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(1_000_000)
         await addSource('user', 'alice')
         site(profile(40, 41, 42))
         await runSourceCycle(ORIGIN)
@@ -509,11 +532,16 @@ describe("a watched user's or feed's item that leaves the listing", () => {
         site({ content: [profileComment(40), profileComment(41, { raw_content: '', is_removed: true, removal_source: 'nuke' }), profileComment(42)] })
         expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([41])
         expect((await getRemoved())['41'].text).toBe('words 41')
+        // its author deletes it and it leaves the profile: still a moderator's removal,
+        // and a read could only take its words down
         site(profile(40, 42), { 41: deletedCommentPage(41) })
+        expect(await cycles(2)).toEqual({ removed: [], reapproved: [] })
+        vi.setSystemTime(1_000_000 + 2 * SOURCE_RECHECK_MS)
         expect(await cycles(1)).toEqual({ removed: [], reapproved: [] })
+        expect(pageReads(41)).toBe(0)
         const rec = (await getRemoved())['41']
-        expect(rec.text).toBe('')
-        expect(rec.status).toBe('deleted')
+        expect(rec.text).toBe('words 41')
+        expect(rec.status).toBe('publicly_removed')
     })
 
     it('an item already known deleted leaves the listing without a read or an alert', async () => {

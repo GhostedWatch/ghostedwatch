@@ -134,6 +134,17 @@ describe("an item's own page, read when it leaves a watched listing", () => {
         // a comment's thread can hold its replies but not the comment itself
         expect(readOwnPage('comment', 7, { comments: [{ id: 8, is_removed: false }] })).toEqual({ observed: 'absent', source: '' })
         expect(readOwnPage('post', 7, { posts: [] })).toEqual({ observed: 'absent', source: '' })
+        // the site's answer for a comment it doesn't have
+        expect(readOwnPage('comment', 7, { status: false, error: 'comment not found' })).toEqual({ observed: 'absent', source: '' })
+    })
+
+    it('reads any other answer as unknown, never as the item missing from its page', () => {
+        for (const answer of [{ status: false, error: 'something else' }, { status: true }, {}, null, '<html>busy</html>']) {
+            expect(readOwnPage('comment', 7, answer as any)).toEqual({ observed: 'unknown', source: '' })
+            expect(readOwnPage('post', 7, answer as any)).toEqual({ observed: 'unknown', source: '' })
+        }
+        // a post's page answers no "comment not found"
+        expect(readOwnPage('post', 7, { status: false, error: 'comment not found' })).toEqual({ observed: 'unknown', source: '' })
     })
 
     it('is due when it settles something, else once every SOURCE_RECHECK_MS', () => {
@@ -143,6 +154,9 @@ describe("an item's own page, read when it leaves a watched listing", () => {
         expect(pageReadDue(base({ checked_at: now, removal_count: 1 }), now)).toBe(true) // a removal to confirm
         expect(pageReadDue(base({ checked_at: now, recorded: true, removal_count: 2 }), now)).toBe(false)
         expect(pageReadDue(base({ checked_at: now, recorded: true, visible_count: 1 }), now)).toBe(true) // a re-approval to confirm
+        // a known removal is never read again, its first absence or an hour on
+        expect(pageReadDue(base({ recorded: true, is_removed: true, removal_count: 2 }), now)).toBe(false)
+        expect(pageReadDue(base({ checked_at: now - SOURCE_RECHECK_MS, recorded: true, is_removed: true }), now)).toBe(false)
         expect(pageReadDue(base({ checked_at: now - SOURCE_RECHECK_MS }), now)).toBe(true)
         expect(pageReadDue(base({ checked_at: now + 1 }), now)).toBe(true) // the clock went back
         expect(pageReadDue(base({ deleted: true }), now)).toBe(false) // its author deleted it: settled

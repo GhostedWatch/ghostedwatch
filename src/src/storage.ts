@@ -415,8 +415,9 @@ export const SOURCES_PER_CYCLE = 10
 // and only its own page says which (runSourceCycle). At most this many such pages are
 // read in one check; the rest wait for the next.
 export const SOURCE_PAGE_READS_PER_CYCLE = 10
-// While it stays missing, its page is read again this often, so a recorded removal its
-// author deletes later still loses its words.
+// While it stays missing and isn't a known removal, its page is read again this often, so
+// a later removal is still found. A known removal's page is never read again: its author
+// deleting it afterwards leaves it a moderator's removal (pageReadDue).
 export const SOURCE_RECHECK_MS = 60 * 60 * 1000
 
 export function sourceKey(kind: 'user' | 'feed', name: string): string {
