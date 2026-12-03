@@ -20,6 +20,19 @@ export function sendMessage<T = any>(message: unknown): Promise<T> {
     return api.runtime.sendMessage(message)
 }
 
+// The personal archive's usage line on the options page: "1,234 comments, 3.1 MB"
+export function archiveUsageLine(comments: number, bytes: number): string {
+    if (!(comments > 0)) return 'Nothing saved yet'
+    const count = `${comments.toLocaleString('en-US')} ${comments === 1 ? 'comment' : 'comments'}`
+    const KB = 1024
+    const MB = KB * KB
+    const size =
+        bytes < 1000 * KB
+            ? `${Math.max(1, Math.round(bytes / KB))} KB`
+            : `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`
+    return `${count}, ${size}`
+}
+
 // A removed item's state for styling. The public-view audit marks an item hidden from
 // others with `hidden`; detection itself only records publicly_removed or deleted.
 export function displayStatus(rec: RemovedRecord): string {

@@ -522,6 +522,48 @@ a:hover {
     color: var(--ink-dim);
 }
 
+/* the personal archive's invite, once, until it's answered */
+.gw-invite {
+    padding: 10px 12px;
+    border: 1px solid var(--accent);
+    border-radius: 9px;
+}
+.gw-invite-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+}
+.gw-invite-note {
+    font-size: 11px;
+    color: var(--ink-dim);
+    margin-top: 3px;
+    line-height: 1.35;
+}
+.gw-invite-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+.gw-invite button {
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 7px 11px;
+}
+.gw-invite button.gw-invite-later {
+    background: var(--subtle);
+    color: var(--ink-dim);
+}
+.gw-invite.done {
+    border-color: var(--ok-fg);
+    background: var(--ok-bg);
+}
+.gw-invite.done .gw-invite-title {
+    color: var(--ok-fg);
+}
+
 /* "Report a problem" (report.ts) under the nav */
 .gw-foot {
     padding: 0 6px 6px;
@@ -737,6 +779,38 @@ a:hover {
 .opt-about-txt {
     font-size: 11.5px;
     color: var(--ink-dim);
+}
+/* the personal archive's controls act at once */
+.opt-btn {
+    flex: none;
+    padding: 7px 11px;
+    border: 1px solid var(--field-border);
+    border-radius: 7px;
+    background: var(--field-bg);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+}
+.opt-btn-danger {
+    border-color: var(--alarm-fg);
+    color: var(--alarm-fg);
+}
+.opt-toggle:disabled,
+.opt-select:disabled,
+.opt-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+.opt-note {
+    font-size: 11.5px;
+    line-height: 1.4;
+    margin: -8px 2px 16px;
+    color: var(--ink-dim);
+}
+.opt-note-warn {
+    color: var(--warn-fg);
 }
 
 /* ============================================================= */
@@ -1389,4 +1463,11 @@ a.wrow-title:hover {
     border-radius: 6px;
     max-width: 280px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* the welcome page's line once the personal archive is on */
+.welcome-archive-on {
+    color: var(--ok-fg);
+    font-size: 13px;
+    font-weight: 600;
 }

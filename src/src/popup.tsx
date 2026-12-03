@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { getRemoved, getOwnItems, getLastOrigin, getLastCheck, type RemovedRecord } from './storage'
+import {
+    getRemoved,
+    getOwnItems,
+    getLastOrigin,
+    getLastCheck,
+    getArchiveSettings,
+    type ArchiveSettings,
+    type RemovedRecord,
+} from './storage'
 import { displayStatus, sendMessage } from './ui-common'
 import { permalink } from './common'
 import { winDomainOf, HOME_COMMUNITY } from './constants'
@@ -8,6 +16,7 @@ import api from './api'
 import { prettyAgo } from './time'
 import { EyeMark } from './Ghost'
 import { reportProblem } from './report'
+import { ARCHIVE_INVITE_TEXT, ARCHIVE_SET } from './archive-messages'
 
 // Parse the active .win tab's URL into a watchable user or community feed, if any.
 type Page = { kind: 'user' | 'feed'; name: string }
@@ -78,6 +87,8 @@ function Popup() {
     const [sources, setSources] = useState<string[]>([])
     const [page, setPage] = useState<Page | null>(null)
     const [lastCheck, setLastCheck] = useState<number | undefined>()
+    const [archive, setArchive] = useState<ArchiveSettings | null>(null)
+    const [archiveTurnedOn, setArchiveTurnedOn] = useState(false)
 
     const loadSources = async () => setSources(((await sendMessage({ action: 'list-other' }))?.sources as string[]) || [])
 
@@ -89,8 +100,20 @@ function Popup() {
         setLastCheck(await getLastCheck())
         setOrigin(await getLastOrigin())
         await loadSources()
+        setArchive(await getArchiveSettings().catch(() => null))
         const [tab] = await api.tabs.query({ active: true, currentWindow: true })
         setPage(parsePage(tab?.url))
+    }
+
+    // The personal archive's invite, until it's answered. The background writes the
+    // answer; "Not now" only marks it answered.
+    const answerInvite = async (on: boolean) => {
+        const answer = await sendMessage<{ ok: boolean; settings?: ArchiveSettings } | undefined>(
+            on ? { action: ARCHIVE_SET, on: true } : { action: ARCHIVE_SET, answered: true },
+        ).catch(() => undefined)
+        if (!answer?.ok || !answer.settings) return
+        setArchive(answer.settings)
+        setArchiveTurnedOn(on && answer.settings.on)
     }
 
     const watchSource = async (p: Page) => {
@@ -244,6 +267,28 @@ function Popup() {
                             </button>
                         </div>
                     ))}
+
+                {archive && !archive.on && !archive.answered && (
+                    <div className="gw-invite">
+                        <div className="gw-invite-title">Keep a private copy of comments you read?</div>
+                        <div className="gw-invite-note">{ARCHIVE_INVITE_TEXT}</div>
+                        <div className="gw-invite-actions">
+                            <button onClick={() => answerInvite(true)}>Turn on</button>
+                            <button className="gw-invite-later" onClick={() => answerInvite(false)}>
+                                Not now
+                            </button>
+                        </div>
+                    </div>
+                )}
+                {archiveTurnedOn && archive && (
+                    <div className="gw-invite done">
+                        <div className="gw-invite-title">✓ Your personal archive is on</div>
+                        <div className="gw-invite-note">
+                            Copies are kept for {archive.days} days after you last see them. Change that, or clear
+                            them, in Options.
+                        </div>
+                    </div>
+                )}
             </div>
 
             <div className="gw-nav">

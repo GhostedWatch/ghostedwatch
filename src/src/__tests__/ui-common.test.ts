@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 ;(globalThis as any).chrome = { runtime: {}, storage: { local: {}, sync: {} } }
-import { displayStatus, statusLabel, threadLimitNote, MENU_FULL_NOTE } from '../ui-common'
+import { archiveUsageLine, displayStatus, statusLabel, threadLimitNote, MENU_FULL_NOTE } from '../ui-common'
 import { autoCommentRoom, MAX_AUTO_PER_POST, MAX_AUTO_TOTAL, type OtherItem, type RemovedRecord } from '../storage'
 
 const rec = (over: Partial<RemovedRecord>): RemovedRecord => ({
@@ -47,5 +47,17 @@ describe('the comment limits a whole-post watch can hit', () => {
         expect(threadLimitNote(MAX_AUTO_PER_POST, 0)).toBe("New comments aren't followed: 300 is the most for one post.")
         expect(threadLimitNote(12, 50)).toBe('')
         expect(MENU_FULL_NOTE).toContain('3,000-comment limit')
+    })
+})
+
+describe('the personal archive’s usage line', () => {
+    it('counts comments and sizes them in KB below a megabyte, MB above', () => {
+        expect(archiveUsageLine(0, 0)).toBe('Nothing saved yet')
+        expect(archiveUsageLine(1, 300)).toBe('1 comment, 1 KB')
+        expect(archiveUsageLine(42, 51_200)).toBe('42 comments, 50 KB')
+        expect(archiveUsageLine(1234, 3.1 * 1024 * 1024)).toBe('1,234 comments, 3.1 MB')
+        expect(archiveUsageLine(90_000, 250 * 1024 * 1024)).toBe('90,000 comments, 250 MB')
+        // Just under a megabyte reads as one, never "1,024 KB"
+        expect(archiveUsageLine(9, 1023 * 1024)).toBe('9 comments, 1.0 MB')
     })
 })
