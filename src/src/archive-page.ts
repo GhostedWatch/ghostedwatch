@@ -228,7 +228,11 @@ export class PageView {
     // within ASK_PAUSE_MS, or the background said to ask again later
     private askSoon(): void {
         if (this.askTimer || this.stopped || !(this.toAsk.size || this.sayHeld)) return
-        const wait = Math.max(this.askedAt + ASK_PAUSE_MS, this.askAfter) - Date.now()
+        // a clock gone back makes no wait longer than ASK_AGAIN_MS
+        const now = Date.now()
+        this.askedAt = Math.min(this.askedAt, now)
+        this.askAfter = Math.min(this.askAfter, now + ASK_AGAIN_MS)
+        const wait = Math.max(this.askedAt + ASK_PAUSE_MS, this.askAfter) - now
         if (wait <= 0) return this.ask()
         this.askTimer = setTimeout(() => {
             this.askTimer = undefined

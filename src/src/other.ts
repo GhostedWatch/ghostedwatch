@@ -416,12 +416,16 @@ const pageReadUrgent = (w: OtherItem): boolean =>
 // Is the page of an item missing from its listing due a read? Not when its author deleted
 // it: that's settled. Nor when it's a known removal with no re-approval to confirm: its
 // author deleting it afterwards leaves it a moderator's removal, so a read could only
-// take its words down, and a re-approval puts it back in its listing. Otherwise when the
-// read is urgent, or SOURCE_RECHECK_MS after the last one (a time ahead of now means the
-// clock went back).
+// take its words down, and a re-approval puts it back in its listing. Known means the
+// data named its source, or its page was read: a removal recorded from an absence alone,
+// as Watch did before it read pages, gets its one read. Otherwise when the read is
+// urgent, or SOURCE_RECHECK_MS after the last one (a time ahead of now means the clock
+// went back).
+const knownRemoval = (w: OtherItem): boolean =>
+    w.recorded && !(w.visible_count > 0) && (!!w.removal_source || w.checked_at !== undefined)
 export function pageReadDue(w: OtherItem, now: number): boolean {
     if (w.deleted || w.muted) return false
-    if (w.recorded && !(w.visible_count > 0)) return false
+    if (knownRemoval(w)) return false
     if (pageReadUrgent(w)) return true
     const at = w.checked_at ?? 0
     return now - at >= SOURCE_RECHECK_MS || at > now

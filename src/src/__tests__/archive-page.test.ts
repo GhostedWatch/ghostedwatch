@@ -168,6 +168,16 @@ describe('a page view’s thread data', () => {
         expect(of(ARCHIVE_SAVE).flatMap(m => m.comments.map((c: { id: number }) => c.id))).toEqual([1])
     })
 
+    it('asks after the pause when the clock goes back, not when it catches up', async () => {
+        const view = newView()
+        view.receive({ kind: 'post', at: NOW, body: thread([removed(2)]) })
+        await vi.advanceTimersByTimeAsync(10)
+        vi.setSystemTime(Date.now() - 3 * 3600_000)
+        view.receive({ kind: 'comment', at: NOW, body: JSON.stringify({ comments: [removed(3)] }) })
+        await vi.advanceTimersByTimeAsync(10 + ASK_PAUSE_MS)
+        expect(of(ARCHIVE_SHOW).map(m => m.asks.map((a: { id: number }) => a.id))).toEqual([[2], [3]])
+    })
+
     it('keeps the copies the background answers with, and asks again in a minute about the rest', async () => {
         const copy = (id: number) => ({ id, author: 'someone', text: 'Kept', readAt: NOW - 1000, created: NOW - 5000, score: 3, edited: false })
         answer = msg =>

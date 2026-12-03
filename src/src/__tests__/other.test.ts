@@ -155,8 +155,11 @@ describe("an item's own page, read when it leaves a watched listing", () => {
         expect(pageReadDue(base({ checked_at: now, recorded: true, removal_count: 2 }), now)).toBe(false)
         expect(pageReadDue(base({ checked_at: now, recorded: true, visible_count: 1 }), now)).toBe(true) // a re-approval to confirm
         // a known removal is never read again, its first absence or an hour on
-        expect(pageReadDue(base({ recorded: true, is_removed: true, removal_count: 2 }), now)).toBe(false)
+        expect(pageReadDue(base({ recorded: true, is_removed: true, removal_count: 2, removal_source: 'nuke' }), now)).toBe(false)
         expect(pageReadDue(base({ checked_at: now - SOURCE_RECHECK_MS, recorded: true, is_removed: true }), now)).toBe(false)
+        // one recorded from its absence alone, before Watch read pages, is read once
+        expect(pageReadDue(base({ recorded: true, is_removed: true, removal_count: 2 }), now)).toBe(true)
+        expect(pageReadDue(base({ checked_at: now, recorded: true, is_removed: true, removal_count: 2 }), now)).toBe(false)
         expect(pageReadDue(base({ checked_at: now - SOURCE_RECHECK_MS }), now)).toBe(true)
         expect(pageReadDue(base({ checked_at: now + 1 }), now)).toBe(true) // the clock went back
         expect(pageReadDue(base({ deleted: true }), now)).toBe(false) // its author deleted it: settled
