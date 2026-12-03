@@ -58,7 +58,11 @@ function RemovedRow({ rec, origin }: { rec: RemovedRecord; origin?: string }) {
                     <span className="gw-rrow-ago">{prettyAgo(rec.observed_utc)}</span>
                 </div>
                 <div className="gw-rrow-txt">
-                    {isPost ? rec.title || '(title unavailable)' : rec.text || '(text unavailable)'}
+                    {rec.status === 'deleted'
+                        ? '(deleted by its author)'
+                        : isPost
+                          ? rec.title || '(title unavailable)'
+                          : rec.text || '(text unavailable)'}
                 </div>
             </div>
         </a>

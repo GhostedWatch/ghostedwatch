@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { applyOtherObservation } from '../other'
+import { applyOtherObservation, observe } from '../other'
 import { REMOVAL_CONFIRM_THRESHOLD, REAPPROVAL_CONFIRM_THRESHOLD, type OtherItem } from '../storage'
 
 const base = (over: Partial<OtherItem> = {}): OtherItem => ({
@@ -79,5 +79,42 @@ describe('applyOtherObservation (watched-comment transition)', () => {
         expect(back.newlyRemoved).toBe(false) // already recorded → no duplicate notification
         expect(back.next.recorded).toBe(true)
         expect(back.next.visible_count).toBe(0)
+    })
+})
+
+describe('author deletions (never shown, never a removal)', () => {
+    // as measured 2026-12-02: a deletion can carry is_removed too
+    const bothFlags = { is_removed: true, is_deleted: true, removal_source: 'deleted' }
+
+    it('reads a deletion first, even when the item also says removed', () => {
+        expect(observe(bothFlags)).toBe('deleted')
+        expect(observe({ is_deleted: true, removal_source: 'deleted' })).toBe('deleted')
+        expect(observe({ is_removed: true, removal_source: 'deleted' })).toBe('deleted')
+        expect(observe({ is_removed: true, removal_source: 'nuke' })).toBe('removed')
+        expect(observe({ is_removed: false })).toBe('live')
+    })
+
+    it('drops the words at once and never confirms a removal', () => {
+        let w = base({ title: 'a title', text: 'words the author deleted' })
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD + 1; i++) {
+            const r = applyOtherObservation(w, 'deleted')
+            expect(r.newlyRemoved).toBe(false)
+            expect(r.newlyReapproved).toBe(false)
+            w = r.next
+        }
+        expect(w.text).toBe('')
+        expect(w.title).toBe('')
+        expect(w.deleted).toBe(true)
+        expect(w.is_removed).toBe(false)
+        expect(w.recorded).toBe(false)
+    })
+
+    it('a deletion after a recorded removal is no re-approval', () => {
+        let w = base()
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) w = applyOtherObservation(w, 'removed', 'moderator').next
+        expect(w.recorded).toBe(true)
+        const r = applyOtherObservation(w, 'deleted')
+        expect(r.newlyReapproved).toBe(false)
+        expect(r.next.text).toBe('')
     })
 })

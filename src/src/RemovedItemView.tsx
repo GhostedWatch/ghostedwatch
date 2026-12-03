@@ -59,11 +59,19 @@ export function RemovedItemView({
                 </div>
 
                 {isPost ? (
-                    <div className="hcard-text">{rec.title || <em className="muted">(title unavailable)</em>}</div>
+                    <div className="hcard-text">
+                        {rec.status === 'deleted' ? (
+                            <em className="muted">(deleted by its author)</em>
+                        ) : (
+                            rec.title || <em className="muted">(title unavailable)</em>
+                        )}
+                    </div>
                 ) : (
                     <div className="hcard-text">
                         {rec.text ? (
                             rec.text
+                        ) : rec.status === 'deleted' ? (
+                            <em className="muted">(deleted by its author)</em>
                         ) : rec.text_loading ? (
                             <em className="muted">loading the text you posted…</em>
                         ) : (

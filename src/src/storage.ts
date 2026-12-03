@@ -99,6 +99,8 @@ export interface OtherItem {
     // a comment the user stopped watching inside a whole-post watch: kept, so the thread
     // watch doesn't add it back, but never checked or alerted on
     muted?: boolean
+    // its author deleted it: its words are gone from here, and it's no removal
+    deleted?: boolean
 }
 
 export interface Options {
@@ -476,6 +478,24 @@ export function addRemovedRecord(rec: RemovedRecord): Promise<void> {
         const trimmed: Record<string, RemovedRecord> = {}
         for (const e of entries.slice(0, MAX_REMOVED)) trimmed[String(e.id)] = e
         await localSet({ removed: trimmed })
+    })
+}
+// Watched items their authors deleted after a removal was recorded: the record stays,
+// marked deleted, without the words, which are never shown once an author deletes them.
+export function forgetDeletedWords(ids: number[]): Promise<void> {
+    if (ids.length === 0) return Promise.resolve()
+    return updateRemoved(map => {
+        let changed = false
+        for (const id of ids) {
+            const r = map[String(id)]
+            if (!r || r.source !== 'other' || (r.status === 'deleted' && !r.text && !r.title)) continue
+            r.text = ''
+            r.title = ''
+            r.text_loading = false
+            r.status = 'deleted'
+            changed = true
+        }
+        return changed
     })
 }
 export function markAllRemovedSeen(): Promise<void> {

@@ -30,6 +30,7 @@ const requested: string[] = []
 
 import { runOtherCycle, runSourceCycle, watchOtherFromPage } from '../other'
 import {
+    getRemoved,
     addOtherItem,
     removeOtherItem,
     addSource,
@@ -69,7 +70,7 @@ const item = (over: Partial<OtherItem> = {}): OtherItem => ({
 })
 
 // a post.json answer for post `postId` with the given comments
-const thread = (postId: number, comments: Array<{ id: number; is_removed?: boolean; removal_source?: string }>) => ({
+const thread = (postId: number, comments: Array<{ id: number; is_removed?: boolean; is_deleted?: boolean; removal_source?: string; author?: string; raw_content?: string }>) => ({
     posts: [{ id: postId, title: 't', community: 'TheDonald', author: 'op', is_removed: false }],
     comments: comments.map(c => ({ uuid: `c${c.id}`, author: 'someone', created: 1, raw_content: 'words', ...c })),
 })
@@ -241,5 +242,70 @@ describe('watching an item that is already removed', () => {
         const removals: number[] = []
         for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) removals.push(...(await runOtherCycle(ORIGIN)).removed.map(w => w.id))
         expect(removals).toEqual([7])
+    })
+})
+
+describe("a watched comment its author deletes", () => {
+    // the shape measured on 2026-12-02: both flags, the author's name blank
+    const deletedShape = { is_removed: true, is_deleted: true, removal_source: 'deleted', author: '', raw_content: '' }
+
+    it('is never recorded or alerted as removed, and its words go', async () => {
+        store.local.other_items = { 5: item({ text: 'words the author later deleted' }) }
+        respond = async () => thread(1, [{ id: 5, ...deletedShape }])
+        let alerted = 0
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD + 1; i++) alerted += (await runOtherCycle(ORIGIN)).removed.length
+        expect(alerted).toBe(0)
+        expect(await getRemoved()).toEqual({})
+        const w = (await getOtherItems())['5']
+        expect(w.text).toBe('')
+        expect(w.deleted).toBe(true)
+    })
+
+    it('a removal recorded before the deletion keeps its record but loses the words', async () => {
+        store.local.other_items = { 5: item({ text: 'words a moderator removed' }) }
+        respond = async () => thread(1, [{ id: 5, is_removed: true, removal_source: 'moderator', raw_content: '' }])
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD; i++) await runOtherCycle(ORIGIN)
+        expect((await getRemoved())['5'].text).toBe('words a moderator removed')
+
+        respond = async () => thread(1, [{ id: 5, ...deletedShape }])
+        const r = await runOtherCycle(ORIGIN)
+        expect(r.removed).toEqual([])
+        expect(r.reapproved).toEqual([])
+        const rec = (await getRemoved())['5']
+        expect(rec.text).toBe('')
+        expect(rec.status).toBe('deleted')
+        expect((await getOtherItems())['5'].text).toBe('')
+    })
+
+    it("a whole-post watch doesn't follow a comment its author deleted", async () => {
+        store.local.other_items = { 1: item({ id: 1, uuid: 'p1', type: 'post', post_id: 1, watch_comments: true }) }
+        respond = async () => thread(1, [{ id: 7 }, { id: 8, ...deletedShape }])
+        await runOtherCycle(ORIGIN)
+        const ids = Object.keys(await getOtherItems()).sort()
+        expect(ids).toEqual(['1', '7'])
+    })
+
+    it('a muted comment gives up the words too', async () => {
+        store.local.other_items = {
+            1: item({ id: 1, uuid: 'p1', type: 'post', post_id: 1, watch_comments: true }),
+            5: item({ text: 'words', auto: true, muted: true }),
+        }
+        respond = async () => thread(1, [{ id: 5, ...deletedShape }])
+        await runOtherCycle(ORIGIN)
+        expect((await getOtherItems())['5'].text).toBe('')
+    })
+
+    it("a watched user's item that comes back deleted is no removal", async () => {
+        await addSource('user', 'alice')
+        const raw = (over: Record<string, unknown>) => ({ id: 40, uuid: 'u40', parent_id: 1, parent_uuid: 'p1', comment_parent_id: 0, community: 'TheDonald', created: 5, author: 'alice', raw_content: 'hello', ...over })
+        respond = async () => ({ content: [raw({}), raw({ id: 41, uuid: 'u41', created: 4 })] })
+        await runSourceCycle(ORIGIN)
+        respond = async () => ({ content: [raw({ ...deletedShape }), raw({ id: 41, uuid: 'u41', created: 4 })] })
+        let alerted = 0
+        for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD + 1; i++) alerted += (await runSourceCycle(ORIGIN)).removed.length
+        expect(alerted).toBe(0)
+        const src = (await getSources())['user:alice']
+        expect(src.items['40'].text).toBe('')
+        expect(src.items['40'].deleted).toBe(true)
     })
 })

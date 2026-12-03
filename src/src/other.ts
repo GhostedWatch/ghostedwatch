@@ -7,12 +7,14 @@
 // only read removal *status* and reuse the text we captured while it was visible.
 import { apiGet, idToUuid, normalizeProfileComment, type ItemType } from './win-api'
 import { foldRemoval } from './monitoring'
+import { isAuthorDeletion } from './removal-sources'
 import {
     getOtherItems,
     updateOtherItems,
     addOtherItem,
     getRemoved,
     addRemovedRecord,
+    forgetDeletedWords,
     markReapproved,
     getNotifiedIds,
     addNotifiedIds,
@@ -69,7 +71,8 @@ export async function watchOtherFromPage(
             item.type === 'post'
                 ? (data?.posts || []).find((p: any) => p.id === item.id) || data?.posts?.[0]
                 : (data?.comments || []).find((c: any) => c.id === item.id)
-        if (subject) {
+        // a subject its author deleted keeps no words
+        if (subject && !isAuthorDeletion(subject)) {
             author = subject.author || ''
             created = subject.created || 0
             title = item.type === 'post' ? subject.title || '' : ''
@@ -99,16 +102,28 @@ export async function watchOtherFromPage(
     })
 }
 
-export type OtherObservation = 'live' | 'removed' | 'absent' | 'unknown'
+export type OtherObservation = 'live' | 'removed' | 'deleted' | 'absent' | 'unknown'
+
+// What the site's data says about one item: its author deleted it (asked first, as a
+// deletion can carry is_removed too), it's removed, or it's live.
+export function observe(item: { is_removed?: unknown; is_deleted?: unknown; removal_source?: unknown }): OtherObservation {
+    return isAuthorDeletion(item) ? 'deleted' : item.is_removed === true ? 'removed' : 'live'
+}
 
 // Pure transition for one watched-comment observation (unit-tested). 'unknown'
-// (incomplete tree / fetch failed) is inconclusive and changes nothing.
+// (incomplete tree / fetch failed) is inconclusive and changes nothing. 'deleted' (its
+// author deleted it) is no removal and no re-approval: the words go, at once, and
+// nothing is alerted.
 export function applyOtherObservation(
     prev: OtherItem,
     observed: OtherObservation,
     removalSource = '',
 ): { next: OtherItem; newlyRemoved: boolean; newlyReapproved: boolean } {
     if (observed === 'unknown') return { next: prev, newlyRemoved: false, newlyReapproved: false }
+    if (observed === 'deleted') {
+        const next: OtherItem = { ...prev, text: '', title: '', deleted: true, is_removed: false, removal_count: 0, visible_count: 0 }
+        return { next, newlyRemoved: false, newlyReapproved: false }
+    }
     const observedRemoved = observed === 'removed' || observed === 'absent'
     const f = foldRemoval(prev, observedRemoved)
     const next: OtherItem = {
@@ -126,6 +141,7 @@ interface RemovableItem {
     id: number
     uuid?: string
     is_removed?: boolean
+    is_deleted?: boolean
     removal_source?: string
     author?: string
     created?: number
@@ -166,6 +182,8 @@ interface Outcomes {
     alreadyRemoved: Record<string, RemovedRecord>
     removed: Array<{ w: OtherItem; hidden: boolean }>
     reapproved: OtherItem[]
+    // ids whose recorded removal its author has since deleted: the record loses its words
+    deleted: number[]
 }
 
 // Fold one observation of a watched item into `items` and collect a confirmed
@@ -181,10 +199,16 @@ function foldInto(
     folded: Set<number>,
 ): void {
     folded.add(w.id)
+    const prevRec = out.alreadyRemoved[String(w.id)]
+    if (observed === 'deleted') {
+        // even a muted item gives up the words its author deleted
+        items[String(w.id)] = applyOtherObservation(w, 'deleted').next
+        if (prevRec && prevRec.source === 'other') out.deleted.push(w.id)
+        return
+    }
     if (w.muted) return
     const r = applyOtherObservation(w, observed, src)
     items[String(w.id)] = r.next
-    const prevRec = out.alreadyRemoved[String(w.id)]
     if (r.newlyRemoved && (!prevRec || prevRec.reapproved_utc)) {
         out.removed.push({ w: r.next, hidden: observed === 'absent' })
     } else if (r.newlyReapproved && !prevRec?.reapproved_utc) {
@@ -210,7 +234,7 @@ function foldThread(map: Record<string, OtherItem>, postId: number, data: PostTh
         let observed: OtherObservation
         let src = ''
         if (subject) {
-            observed = subject.is_removed === true ? 'removed' : 'live'
+            observed = observe(subject)
             src = subject.removal_source || ''
         } else if (w.type === 'post') {
             observed = 'absent' // the post wasn't returned at all (gone/deleted)
@@ -229,6 +253,8 @@ function foldThread(map: Record<string, OtherItem>, postId: number, data: PostTh
         for (const c of data?.comments || []) {
             let w = map[String(c.id)]
             if (!w) {
+                // nothing to follow in a comment its author deleted
+                if (isAuthorDeletion(c)) continue
                 // a huge thread: follow the first ones only; all threads: stay in the storage budget
                 if (autos >= MAX_AUTO_PER_POST || allAutos >= MAX_AUTO_TOTAL) continue
                 autos++
@@ -243,7 +269,7 @@ function foldThread(map: Record<string, OtherItem>, postId: number, data: PostTh
                     continue
                 }
             }
-            if (!folded.has(c.id)) foldInto(map, w, c.is_removed === true ? 'removed' : 'live', c.removal_source || '', out, folded)
+            if (!folded.has(c.id)) foldInto(map, w, observe(c), c.removal_source || '', out, folded)
         }
         if (complete) {
             for (const w of Object.values(map)) {
@@ -290,20 +316,22 @@ export async function runOtherCycle(origin: string): Promise<{
     if (threads.size === 0) return { removed: [], reapproved: [] }
 
     // Then fold the results into the map as it is now, so those changes stand.
-    const out: Outcomes = { alreadyRemoved: await getRemoved(), removed: [], reapproved: [] }
+    const out: Outcomes = { alreadyRemoved: await getRemoved(), removed: [], reapproved: [], deleted: [] }
     await updateOtherItems(map => {
         for (const [postId, data] of threads) foldThread(map, postId, data, out)
     })
-    return commitOutcomes(out.removed, out.reapproved)
+    return commitOutcomes(out)
 }
 
 // Record confirmed removals/re-approvals and return the ones to notify (each id alerts
 // at most once ever). Shared by the post-based and source-based cycles.
-async function commitOutcomes(
-    newlyRemoved: Array<{ w: OtherItem; hidden: boolean }>,
-    newlyReapproved: OtherItem[],
-): Promise<{ removed: OtherItem[]; reapproved: OtherItem[] }> {
+async function commitOutcomes(out: Outcomes): Promise<{ removed: OtherItem[]; reapproved: OtherItem[] }> {
+    const { removed: newlyRemoved, reapproved: newlyReapproved } = out
     const now = Date.now()
+    if (out.deleted.length) {
+        note(`watched, deleted by their authors: ${out.deleted.length}`)
+        await forgetDeletedWords(out.deleted)
+    }
     if (newlyRemoved.length) note(`watched, removed: ${idList(newlyRemoved.map(x => x.w))}`)
     if (newlyReapproved.length) note(`watched, re-approved: ${idList(newlyReapproved)}`)
     for (const { w, hidden } of newlyRemoved) await recordOtherRemoval(w, hidden)
@@ -368,6 +396,7 @@ function fromProfile(raw: Record<string, any>): OtherItem {
         removal_count: 0,
         visible_count: 0,
         recorded: false,
+        ...(isAuthorDeletion(raw) && { deleted: true }),
     }
 }
 
@@ -389,6 +418,7 @@ function fromFeedPost(p: Record<string, any>): OtherItem {
         removal_count: 0,
         visible_count: 0,
         recorded: false,
+        ...(isAuthorDeletion(p) && { deleted: true }),
     }
 }
 
@@ -420,6 +450,8 @@ function foldSource(src: WatchSource, items: OtherItem[], out: Outcomes): void {
     for (const it of items) {
         let w = src.items[String(it.id)]
         if (!w) {
+            // nothing to follow in an item its author deleted
+            if (it.deleted) continue
             w = { ...it, watched_at: Date.now() }
             src.items[String(it.id)] = w
             if (it.is_removed) {
@@ -430,7 +462,7 @@ function foldSource(src: WatchSource, items: OtherItem[], out: Outcomes): void {
                 continue
             }
         }
-        if (!folded.has(it.id)) foldInto(src.items, w, it.is_removed ? 'removed' : 'live', it.removal_source, out, folded)
+        if (!folded.has(it.id)) foldInto(src.items, w, it.deleted ? 'deleted' : it.is_removed ? 'removed' : 'live', it.removal_source, out, folded)
     }
     // items we knew that are gone now — removed only if within the visible window
     for (const w of Object.values(src.items)) {
@@ -472,9 +504,9 @@ export async function runSourceCycle(origin: string): Promise<{ removed: OtherIt
 
     // then fold into the sources as they are now: one unwatched meanwhile stays gone,
     // one added meanwhile stays
-    const out: Outcomes = { alreadyRemoved: await getRemoved(), removed: [], reapproved: [] }
+    const out: Outcomes = { alreadyRemoved: await getRemoved(), removed: [], reapproved: [], deleted: [] }
     await updateSources(current => {
         for (const [key, items] of fetched) if (current[key]) foldSource(current[key], items, out)
     })
-    return commitOutcomes(out.removed, out.reapproved)
+    return commitOutcomes(out)
 }

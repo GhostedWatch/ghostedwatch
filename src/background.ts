@@ -441,8 +441,9 @@ api.runtime.onMessage.addListener((message: Message, _sender: chrome.runtime.Mes
         case 'list-removed':
             getRemoved().then(map =>
                 sendResponse({
+                    // an item its author deleted isn't marked removed on the page
                     removed: Object.values(map)
-                        .filter(r => !r.reapproved_utc)
+                        .filter(r => !r.reapproved_utc && r.status !== 'deleted')
                         .map(r => ({
                             id: r.id,
                             uuid: r.uuid,

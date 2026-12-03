@@ -56,6 +56,13 @@ export function isKnownRemovalSource(source: string | undefined): boolean {
     return lookup(source) !== undefined
 }
 
+// Did the item's author delete it? The site says so in two ways, and a deletion can
+// carry is_removed too (2 of 35 measured on 2026-12-02), so this is asked first,
+// before any "removed". What an author deleted is never shown, and isn't a removal.
+export function isAuthorDeletion(item: { is_deleted?: unknown; removal_source?: unknown } | null | undefined): boolean {
+    return item?.is_deleted === true || item?.removal_source === 'deleted'
+}
+
 // Short label for a removal source. An unrecognized source keeps its raw key, so one
 // the site adds later still shows up on its own (Insights, CSV) instead of being
 // lumped in with "unknown".
