@@ -15,13 +15,14 @@
 // text is "permalink"); post bars via their "share" action (posts have it, comments
 // don't), with the post uuid taken from a /p/ link in the bar/block. If the site
 // renders those as icons without text, those selectors are what to adjust.
-import { NS, APP_NAME, GHOST_PATH } from './constants'
+import { NS, APP_NAME, GHOST_PATH, WATCH_STATE } from './constants'
 import { uuidToId } from './win-api'
 import { uuidFromHref, postUuidFromHref, attachTip, setTip, isRemovedUuid, closestBlock } from './highlight'
 import api, { extensionAlive } from './api'
-import { getOptions, watchedIds, autoCommentRoom, type OtherItem } from './storage'
+import { getOptions } from './storage'
 import { isRemovalPlaceholder } from './removal-sources'
 import { MENU_FULL_NOTE } from './ui-common'
+import type { WatchState } from './watch-tabs'
 
 const ACCENT = '#d93a00'
 const BTN = `${NS}-watch`
@@ -253,13 +254,49 @@ function injectStyles(): void {
     ;(document.head || document.documentElement).appendChild(style)
 }
 
+// How many times the background has told each part, so the first read, if it answers
+// after a change, can't put back what the change replaced
+const told = { ids: 0, autoRoom: 0, on: 0 }
+
+// What's watched, the room left and the option come from the background
+// (watch-tabs.ts), each only when it changes: an unwatch on the Watching page, the
+// comments a whole-post watch adds, a watch made in another tab, the options toggle.
+// No storage listener here: it would be handed every write the extension makes, in
+// every .win tab.
+function takeWatchState(state: WatchState): void {
+    if (Array.isArray(state.ids)) {
+        told.ids++
+        setWatchedIds(state.ids.filter(id => Number.isSafeInteger(id)))
+    }
+    if (typeof state.autoRoom === 'number') {
+        told.autoRoom++
+        autoRoom = state.autoRoom
+    }
+    if (typeof state.on === 'boolean') {
+        told.on++
+        if (state.on === enabled) return
+        enabled = state.on
+        if (enabled) injectWatchButtons()
+        else removeAllButtons()
+    }
+}
+
 let observer: MutationObserver | null = null
+let listening = false
 export async function startWatchButtons(): Promise<void> {
     injectStyles()
-    enabled = (await getOptions()).watchButtons !== false
+    if (!listening) {
+        listening = true
+        api.runtime.onMessage.addListener((msg: any) => {
+            if (msg?.action === WATCH_STATE) takeWatchState(msg)
+        })
+    }
+    const before = { ...told }
+    const options = await getOptions()
     const resp = await send<{ ids?: number[]; autoRoom?: number }>({ action: 'list-other' })
-    watched = new Set(resp?.ids || [])
-    autoRoom = resp?.autoRoom ?? Infinity
+    if (told.on === before.on) enabled = options.watchButtons !== false
+    if (told.ids === before.ids) watched = new Set(resp?.ids || [])
+    if (told.autoRoom === before.autoRoom) autoRoom = resp?.autoRoom ?? Infinity
     // buttons already here were left by a copy orphaned by an extension update, and
     // their clicks go nowhere: replace them
     removeAllButtons()
@@ -275,18 +312,4 @@ export async function startWatchButtons(): Promise<void> {
         }, 300)
     })
     observer.observe(document.documentElement, { childList: true, subtree: true })
-    api.storage.onChanged.addListener((changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-        // keep the buttons in step with what's watched: an unwatch on the Watching page,
-        // the comments a whole-post watch adds, a watch made in another tab
-        if (area === 'local' && changes.other_items) {
-            const map = (changes.other_items.newValue as Record<string, OtherItem> | undefined) || {}
-            setWatchedIds(watchedIds(map))
-            autoRoom = autoCommentRoom(map)
-        }
-        // react live to the options toggle
-        if (area !== 'sync' || !changes.options) return
-        enabled = (changes.options.newValue as { watchButtons?: boolean } | undefined)?.watchButtons !== false
-        if (enabled) injectWatchButtons()
-        else removeAllButtons()
-    })
 }
