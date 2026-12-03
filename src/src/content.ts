@@ -2,6 +2,7 @@ import { MSG_SOURCE } from './constants'
 import api, { extensionAlive } from './api'
 import { setRemovedSet, startHighlighting, type RemovedLite } from './highlight'
 import { startWatchButtons } from './watch-ui'
+import { startArchivePage } from './archive-page'
 
 export {} // module scope
 
@@ -124,6 +125,8 @@ function main() {
         else if (msg?.action === 'send-auth-now') sendAuth()
     })
 
+    // the personal archive listens before the page script can pass a thread on
+    startArchivePage()
     injectPageScript()
     startHighlighting()
     startWatchButtons()

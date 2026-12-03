@@ -36,11 +36,37 @@ export interface RemovedLite {
 }
 
 let removedByUuid = new Map<string, RemovedLite>()
+// The comments whose removal record has words, which "Restored text" shows: the
+// personal archive shows no copy beside one (archive-page.ts). By id, from the
+// records themselves, not from what's on the page.
+let restoredCommentIds = new Set<number>()
 let observer: MutationObserver | null = null
 
 export function setRemovedSet(list: RemovedLite[]): void {
     removedByUuid = new Map(list.map(r => [r.uuid, r]))
+    restoredCommentIds = new Set(list.filter(r => r.type !== 'post' && !!r.text).map(r => r.id))
     markComments()
+    runPassHooks()
+}
+
+export function restoresComment(id: number): boolean {
+    return restoredCommentIds.has(id)
+}
+
+// What else keeps its marks on the page through the site's redraws (the personal
+// archive's copies), run after each pass of this observer
+const passHooks: Array<() => void> = []
+export function onPagePass(hook: () => void): void {
+    passHooks.push(hook)
+}
+function runPassHooks(): void {
+    for (const hook of passHooks) {
+        try {
+            hook()
+        } catch {
+            /* one hook failing leaves the others */
+        }
+    }
 }
 
 // Is this uuid currently in our known-removed set? Used to word the Watch tooltip:
@@ -280,7 +306,7 @@ function syncRestored(target: HTMLElement, anchor: Element, rec: RemovedLite): v
 
 // A comment block's own "permalink" link (the one watch-ui keys its button on), not
 // one in a nested reply. Null when the block shows none.
-function ownPermalink(block: HTMLElement): HTMLAnchorElement | null {
+export function ownPermalink(block: HTMLElement): HTMLAnchorElement | null {
     for (const a of Array.from(block.querySelectorAll<HTMLAnchorElement>('a[href*="/c/"]'))) {
         if ((a.textContent || '').trim().toLowerCase() === 'permalink' && closestBlock(a, 'comment') === block) return a
     }
@@ -368,8 +394,10 @@ export function startHighlighting(): void {
         clearTimeout(t)
         t = setTimeout(() => {
             // after an extension update the new copy owns the page; this one stops
-            if (extensionAlive()) markComments()
-            else observer?.disconnect()
+            if (extensionAlive()) {
+                markComments()
+                runPassHooks()
+            } else observer?.disconnect()
         }, 300)
     })
     observer.observe(document.documentElement, { childList: true, subtree: true })

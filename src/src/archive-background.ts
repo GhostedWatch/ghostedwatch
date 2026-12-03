@@ -8,9 +8,10 @@
 // Version 1 makes no requests, so there are no checks here
 // (ghostedwatch-archive-plan/ARCHIVE-PLAN.md).
 import api from './api'
-import { WIN_TAB_PATTERNS, winDomainOf } from './constants'
+import { WIN_TAB_PATTERNS } from './constants'
 import { logEvent } from './diaglog'
-import { idToUuid, uuidToId } from './win-api'
+import { idToUuid } from './win-api'
+import { isWinPage, postOf } from './thread-address'
 import {
     ARCHIVE_SETTINGS_KEY,
     archiveSettingsOf,
@@ -75,30 +76,6 @@ const isOtherIdentity = (tab: chrome.tabs.Tab | undefined): boolean => {
     if (tab.incognito) return true
     const store = (tab as chrome.tabs.Tab & { cookieStoreId?: string }).cookieStoreId
     return store !== undefined && store !== 'firefox-default'
-}
-
-// An https page on one of the .win sites the extension covers
-export const isWinPage = (url: string | undefined): boolean => {
-    try {
-        const u = new URL(String(url))
-        return u.protocol === 'https:' && winDomainOf(u.hostname) !== null
-    } catch {
-        return false
-    }
-}
-
-// The post a thread or comment page shows, from its address: /p/<uuid>/…, or
-// /c/<community>/p/<uuid>/… on scored.co. 0 for any other page.
-export const postOf = (url: string | undefined): number => {
-    if (!isWinPage(url)) return 0
-    const m = new URL(String(url)).pathname.match(/^(?:\/c\/[^/]+)?\/p\/([0-9A-Za-z]{1,16})(?:\/|$)/)
-    if (!m) return 0
-    try {
-        const id = uuidToId(m[1])
-        return Number.isSafeInteger(id) && id > 0 && idToUuid(id) === m[1] ? id : 0
-    } catch {
-        return 0
-    }
 }
 
 // A .win page in a tab's top frame, judged by the page's own address: in Chrome a

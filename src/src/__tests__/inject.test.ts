@@ -102,3 +102,80 @@ describe('create_post through XHR', () => {
         expect(posted[0]).toMatchObject({ type: 'created-post', id: 78 })
     })
 })
+
+// The thread tap, for the personal archive (archive-page.ts)
+describe('a thread the page reads', () => {
+    const THREAD = 'https://patriots.win/api/v2/post/post.json?id=8963645&comments=true'
+    const SORTED = '/api/v2/post/post.json?id=8963645&commentSort=top&comments=true'
+    const MORE = '/api/v2/comment/thread?id=71261934&sort=top'
+    const body = JSON.stringify({ posts: [{ id: 8963645 }], comments: [comment({ parent_id: 8963645 })] })
+
+    it('is passed on as it is, and never as a comment the reader made', async () => {
+        fetchResponse = () => new Response(body)
+        const res = await window.fetch(THREAD)
+        expect(await res.text()).toBe(body) // the page still gets its answer
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(posted).toEqual([{ source: MSG_SOURCE, type: 'thread-data', kind: 'post', body }])
+        posted = []
+        await window.fetch(new URL(`https://patriots.win${SORTED}`) as unknown as string)
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(posted.map(m => [m.type, m.kind])).toEqual([['thread-data', 'post']])
+    })
+
+    it('comes through XHR too, for a thread and a comment’s own page', () => {
+        for (const [url, kind] of [
+            [SORTED, 'post'],
+            [MORE, 'comment'],
+        ]) {
+            posted = []
+            FakeXHR.nextResponse = body
+            const xhr = new (globalThis as any).XMLHttpRequest()
+            xhr.open('GET', url)
+            xhr.send()
+            expect(posted).toEqual([{ source: MSG_SOURCE, type: 'thread-data', kind, body }])
+        }
+    })
+
+    it('leaves out other reads, a post without its comments among them, and failed answers', async () => {
+        fetchResponse = () => new Response(body)
+        await window.fetch('https://patriots.win/api/v2/post/post.json?id=8963645')
+        await window.fetch('https://patriots.win/api/v2/post/post.json?id=8963645&comments=truey')
+        await window.fetch('https://patriots.win/api/v2/community/community.json?communities=TheDonald')
+        fetchResponse = () => new Response(body, { status: 500 })
+        await window.fetch(THREAD)
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(posted).toEqual([])
+    })
+
+    it('never holds up the page', async () => {
+        const answer = new Response(body)
+        // a copy whose text never comes
+        answer.clone = () => ({ text: () => new Promise<string>(() => {}) }) as unknown as Response
+        fetchResponse = () => answer
+        expect(await window.fetch(THREAD)).toBe(answer)
+    })
+
+    it('is tapped once however often the script runs, apart from the create capture', async () => {
+        vi.resetModules()
+        await import('../inject')
+        fetchResponse = () => new Response(body)
+        await window.fetch(THREAD)
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(posted.filter(m => m.type === 'thread-data')).toHaveLength(1)
+    })
+
+    it('starts in a tab whose create capture came from an earlier version', async () => {
+        posted = []
+        ;(globalThis as any).window = {
+            location: { origin: 'https://patriots.win' },
+            postMessage: (msg: unknown) => posted.push(msg),
+            fetch: async () => new Response(body),
+            __ghostedwatch_inject: true,
+        }
+        vi.resetModules()
+        await import('../inject')
+        await window.fetch(THREAD)
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(posted.map(m => m.type)).toEqual(['thread-data'])
+    })
+})

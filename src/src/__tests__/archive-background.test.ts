@@ -41,9 +41,9 @@ import {
     forgetTab,
     archiveSettingsChanged,
     pruneArchiveDaily,
-    postOf,
     _resetArchiveBackground,
 } from '../archive-background'
+import { postOf } from '../thread-address'
 import { closeArchiveStore, keepComments, archiveUsage } from '../archive-store'
 import { ARCHIVE_SETTINGS_KEY, getArchiveSettings } from '../storage'
 import { LOG_KEY } from '../diaglog'

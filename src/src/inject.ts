@@ -95,11 +95,89 @@ const parseBody = (body: any): any => {
 declare global {
     interface Window {
         __ghostedwatch_inject?: boolean
+        __ghostedwatch_thread_tap?: boolean
     }
 }
 if (!window.__ghostedwatch_inject) {
     window.__ghostedwatch_inject = true
     installHooks()
+}
+// The thread tap has a guard of its own, so a tab open through an update that
+// brought it starts passing threads on without a reload, and the create capture
+// above isn't installed twice
+if (!window.__ghostedwatch_thread_tap) {
+    window.__ghostedwatch_thread_tap = true
+    installThreadTap()
+}
+
+// The page's own reads that carry a thread's comments, for the personal archive
+// (archive-page.ts): a thread (post.json with comments=true) and a comment's own
+// page or "view more" (comment/thread). The text goes to the content script as it
+// is, unparsed and always: this script doesn't know whether the archive is on, so
+// the page's scripts can't tell from what it does. It never holds up the page, and
+// it's a message type of its own, never taken for a comment the reader made.
+type ThreadKind = 'post' | 'comment'
+export function threadKind(url: string): ThreadKind | null {
+    if (/\/api\/v2\/post\/post\.json\?(?:[^#]*&)?comments=true(?:[&#]|$)/.test(url)) return 'post'
+    if (/\/api\/v2\/comment\/thread\?/.test(url)) return 'comment'
+    return null
+}
+
+function sendThread(kind: ThreadKind, body: unknown) {
+    if (typeof body !== 'string' && (!body || typeof body !== 'object')) return
+    window.postMessage({ source: MSG_SOURCE, type: 'thread-data', kind, body }, window.location.origin)
+}
+
+function installThreadTap() {
+    const tappedFetch = window.fetch
+    window.fetch = function (this: unknown, ...args: Parameters<typeof fetch>) {
+        const result = tappedFetch.apply(this, args as any)
+        try {
+            const input = args[0] as unknown
+            const url = typeof input === 'string' ? input : String((input as Request)?.url ?? input)
+            const kind = threadKind(url)
+            // Its own copy, read once the page has its answer; the page's promise is
+            // the one it would have had
+            if (kind) {
+                result.then(
+                    res => {
+                        if (res.ok) res.clone().text().then(text => sendThread(kind, text), () => {})
+                    },
+                    () => {},
+                )
+            }
+        } catch {
+            /* never disturb the page */
+        }
+        return result
+    }
+
+    const tappedOpen = XMLHttpRequest.prototype.open
+    const tappedSend = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.open = function (this: any, ...args: any[]) {
+        this.__ghostedwatch_thread_url = String(args[1] ?? '')
+        return (tappedOpen as any).apply(this, args)
+    }
+    XMLHttpRequest.prototype.send = function (this: any, body?: any) {
+        try {
+            const kind = this.__ghostedwatch_thread_url ? threadKind(this.__ghostedwatch_thread_url) : null
+            if (kind) {
+                this.addEventListener('load', () => {
+                    try {
+                        if (this.status && (this.status < 200 || this.status >= 300)) return
+                        const type = this.responseType
+                        if (!type || type === 'text') sendThread(kind, this.responseText)
+                        else if (type === 'json') sendThread(kind, this.response)
+                    } catch {
+                        /* ignore */
+                    }
+                })
+            }
+        } catch {
+            /* never disturb the page */
+        }
+        return tappedSend.call(this, body)
+    }
 }
 
 function installHooks() {
