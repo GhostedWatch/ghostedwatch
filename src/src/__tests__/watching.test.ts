@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 // In-memory chrome.storage that hands out copies, as the real one does, so a missing
 // write can't pass by mutating the stored object itself.
@@ -45,6 +45,8 @@ import {
     MAX_AUTO_TOTAL,
     REMOVAL_CONFIRM_THRESHOLD,
     REAPPROVAL_CONFIRM_THRESHOLD,
+    SOURCE_PAGE_READS_PER_CYCLE,
+    SOURCE_RECHECK_MS,
     type OtherItem,
 } from '../storage'
 
@@ -322,5 +324,235 @@ describe("a watched comment its author deletes", () => {
         const src = (await getSources())['user:alice']
         expect(src.items['40'].text).toBe('')
         expect(src.items['40'].deleted).toBe(true)
+    })
+})
+
+describe("a watched user's or feed's item that leaves the listing", () => {
+    // A community's feed leaves out removed posts and posts their authors deleted alike,
+    // so only the item's own page tells which. Shapes measured on 2026-12-03, logged out.
+    const feedPost = (id: number, over: Record<string, unknown> = {}) => ({
+        id,
+        uuid: `u${id}`,
+        community: 'TheDonald',
+        created: id,
+        author: 'op',
+        title: `title ${id}`,
+        raw_content: `words ${id}`,
+        is_removed: false,
+        ...over,
+    })
+    const feed = (...ids: number[]) => ({ posts: ids.map(id => feedPost(id)) })
+    const profileComment = (id: number, over: Record<string, unknown> = {}) => ({
+        id,
+        uuid: `u${id}`,
+        parent_id: 1,
+        parent_uuid: 'p1',
+        comment_parent_id: 0,
+        community: 'TheDonald',
+        created: id,
+        author: 'alice',
+        raw_content: `words ${id}`,
+        is_removed: false,
+        ...over,
+    })
+    const profile = (...ids: number[]) => ({ content: ids.map(id => profileComment(id)) })
+    const blank = { author: '', title: '', raw_content: '', content: '' }
+    const deletedFlags = { is_removed: false, is_deleted: true, removal_source: 'deleted' }
+    const postPage = (id: number, over: Record<string, unknown>) => ({
+        status: true,
+        error: '',
+        posts: [{ id, community: 'TheDonald', author: 'op', title: `title ${id}`, raw_content: `words ${id}`, is_removed: false, is_deleted: false, removal_source: '', ...over }],
+    })
+    const commentPage = (id: number, over: Record<string, unknown>) => ({
+        status: true,
+        error: '',
+        comments: [{ id, author: 'alice', raw_content: `words ${id}`, is_removed: false, is_deleted: false, removal_source: '', ...over }],
+    })
+    const deletedPostPage = (id: number) => postPage(id, { ...blank, ...deletedFlags })
+    const removedPostPage = (id: number) => postPage(id, { title: '', raw_content: '', is_removed: true, removal_source: 'communityFilterPending' })
+    const deletedCommentPage = (id: number) => commentPage(id, { ...blank, ...deletedFlags })
+
+    // Answer a source's listing, and the own pages of items missing from it, by id (an
+    // Error makes that page fail).
+    function site(listing: unknown, pages: Record<number, unknown> = {}) {
+        respond = async url => {
+            const m = /(?:comment\/thread|post\/post\.json)\?id=(\d+)$/.exec(url)
+            if (!m) return listing
+            const page = pages[Number(m[1])]
+            if (page instanceof Error) throw page
+            if (page === undefined) throw new Error(`no page for ${m[1]} in this test`)
+            return page
+        }
+    }
+    const pageReads = (id: number) => requested.filter(u => new RegExp(`(comment/thread|post/post\\.json)\\?id=${id}$`).test(u)).length
+    async function cycles(n: number): Promise<{ removed: number[]; reapproved: number[] }> {
+        const out = { removed: [] as number[], reapproved: [] as number[] }
+        for (let i = 0; i < n; i++) {
+            const r = await runSourceCycle(ORIGIN)
+            out.removed.push(...r.removed.map(w => w.id))
+            out.reapproved.push(...r.reapproved.map(w => w.id))
+        }
+        return out
+    }
+    const feedItem = async (id: number) => (await getSources())['feed:thedonald'].items[String(id)]
+
+    afterEach(() => vi.useRealTimers())
+
+    it('a post its author deleted: no alert or record, its words go, and its page is read once', async () => {
+        await addSource('feed', 'TheDonald')
+        site(feed(10, 11, 12))
+        await runSourceCycle(ORIGIN)
+        site(feed(10, 12), { 11: deletedPostPage(11) })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD + 2)).removed).toEqual([])
+        expect(await getRemoved()).toEqual({})
+        const w = await feedItem(11)
+        expect(w.deleted).toBe(true)
+        expect([w.title, w.text]).toEqual(['', ''])
+        expect(pageReads(11)).toBe(1)
+    })
+
+    it('a comment its author deleted, gone from their profile: no alert or record, its words go', async () => {
+        await addSource('user', 'alice')
+        site(profile(40, 41, 42))
+        await runSourceCycle(ORIGIN)
+        // the permalink thread can give a deletion both flags
+        site(profile(40, 42), { 41: commentPage(41, { ...blank, ...deletedFlags, is_removed: true }) })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD + 1)).removed).toEqual([])
+        expect(await getRemoved()).toEqual({})
+        const w = (await getSources())['user:alice'].items['41']
+        expect(w.deleted).toBe(true)
+        expect(w.text).toBe('')
+        expect(requested.filter(u => u.endsWith('comment/thread?id=41'))).toHaveLength(1)
+    })
+
+    it("a post removed from the feed is recorded with its page's source, as a notice others see", async () => {
+        await addSource('feed', 'TheDonald')
+        site(feed(10, 11, 12))
+        await runSourceCycle(ORIGIN)
+        site(feed(10, 12), { 11: removedPostPage(11) })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([11])
+        const rec = (await getRemoved())['11']
+        expect(rec.removal_source).toBe('communityFilterPending')
+        expect(rec.hidden).toBe(false)
+        expect([rec.title, rec.text]).toEqual(['title 11', 'words 11'])
+        // recorded: its page waits SOURCE_RECHECK_MS for the next read
+        const reads = pageReads(11)
+        expect((await cycles(2)).removed).toEqual([])
+        expect(pageReads(11)).toBe(reads)
+    })
+
+    it("a comment its own page doesn't have at all is recorded hidden from others", async () => {
+        await addSource('user', 'alice')
+        site(profile(40, 41, 42))
+        await runSourceCycle(ORIGIN)
+        // the site's answer for a comment it doesn't have
+        site(profile(40, 42), { 41: { error: 'comment not found', status: false } })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([41])
+        const rec = (await getRemoved())['41']
+        expect(rec.hidden).toBe(true)
+        expect(rec.text).toBe('words 41')
+    })
+
+    it("records nothing while the page doesn't answer, and reads it again each check", async () => {
+        await addSource('user', 'alice')
+        site(profile(40, 41, 42))
+        await runSourceCycle(ORIGIN)
+        site(profile(40, 42), { 41: new Error('offline') })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD + 1)).removed).toEqual([])
+        expect(await getRemoved()).toEqual({})
+        expect(pageReads(41)).toBe(REMOVAL_CONFIRM_THRESHOLD + 1)
+        site(profile(40, 42), { 41: commentPage(41, { raw_content: '', is_removed: true, removal_source: 'moderator' }) })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([41])
+        expect((await getRemoved())['41'].removal_source).toBe('moderator')
+    })
+
+    it("an item its page shows live is no removal, and that page is read again only after SOURCE_RECHECK_MS", async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(1_000_000)
+        await addSource('feed', 'TheDonald')
+        site(feed(10, 11, 12))
+        await runSourceCycle(ORIGIN)
+        site(feed(10, 12), { 11: postPage(11, {}) })
+        expect((await cycles(3)).removed).toEqual([])
+        expect(pageReads(11)).toBe(1)
+        vi.setSystemTime(1_000_000 + SOURCE_RECHECK_MS)
+        await runSourceCycle(ORIGIN)
+        expect(pageReads(11)).toBe(2)
+        // a clock set back: read again rather than wait
+        vi.setSystemTime(1_000_000)
+        await runSourceCycle(ORIGIN)
+        expect(pageReads(11)).toBe(3)
+        expect(await getRemoved()).toEqual({})
+    })
+
+    it('once the listing has an item again, its next absence is read at once', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(1_000_000)
+        await addSource('feed', 'TheDonald')
+        site(feed(10, 11, 12))
+        await runSourceCycle(ORIGIN)
+        site(feed(10, 12), { 11: postPage(11, {}) })
+        await runSourceCycle(ORIGIN)
+        site(feed(10, 11, 12))
+        await runSourceCycle(ORIGIN)
+        expect((await feedItem(11)).checked_at).toBeUndefined()
+        site(feed(10, 12), { 11: removedPostPage(11) })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([11])
+        expect(pageReads(11)).toBe(1 + REMOVAL_CONFIRM_THRESHOLD)
+    })
+
+    it('a removal recorded from the profile loses its words when its author deletes it and it leaves', async () => {
+        await addSource('user', 'alice')
+        site(profile(40, 41, 42))
+        await runSourceCycle(ORIGIN)
+        // a profile still lists a nuked comment, flagged and blanked
+        site({ content: [profileComment(40), profileComment(41, { raw_content: '', is_removed: true, removal_source: 'nuke' }), profileComment(42)] })
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([41])
+        expect((await getRemoved())['41'].text).toBe('words 41')
+        site(profile(40, 42), { 41: deletedCommentPage(41) })
+        expect(await cycles(1)).toEqual({ removed: [], reapproved: [] })
+        const rec = (await getRemoved())['41']
+        expect(rec.text).toBe('')
+        expect(rec.status).toBe('deleted')
+    })
+
+    it('an item already known deleted leaves the listing without a read or an alert', async () => {
+        await addSource('user', 'alice')
+        site(profile(40, 41, 42))
+        await runSourceCycle(ORIGIN)
+        site({ content: [profileComment(40), profileComment(41, { ...blank, ...deletedFlags }), profileComment(42)] })
+        await runSourceCycle(ORIGIN)
+        site(profile(40, 42))
+        expect((await cycles(REMOVAL_CONFIRM_THRESHOLD + 1)).removed).toEqual([])
+        expect(pageReads(41)).toBe(0)
+        expect(await getRemoved()).toEqual({})
+    })
+
+    it('reads at most SOURCE_PAGE_READS_PER_CYCLE pages a check, those that settle something first', async () => {
+        const t0 = 1_000_000
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(t0)
+        await addSource('feed', 'TheDonald')
+        // more missing posts than one check reads, each shown live on its page
+        const live = Array.from({ length: SOURCE_PAGE_READS_PER_CYCLE + 2 }, (_, i) => 11 + i)
+        const top = 100
+        site(feed(10, ...live, 50, top))
+        await runSourceCycle(ORIGIN)
+        const pages: Record<number, unknown> = { ...Object.fromEntries(live.map(id => [id, postPage(id, {})])), 50: removedPostPage(50) }
+        site(feed(10, 50, top), pages)
+        const reads = () => live.reduce((n, id) => n + pageReads(id), 0)
+        await runSourceCycle(ORIGIN)
+        expect(reads()).toBe(SOURCE_PAGE_READS_PER_CYCLE)
+        await runSourceCycle(ORIGIN)
+        expect(reads()).toBe(live.length)
+        // post 50 goes missing, its page says removed: one more read confirms it
+        vi.setSystemTime(t0 + SOURCE_RECHECK_MS - 1000)
+        site(feed(10, top), pages)
+        expect((await cycles(1)).removed).toEqual([])
+        // an hour after the first reads, all of those are due again, yet 50's confirming read comes first
+        vi.setSystemTime(t0 + SOURCE_RECHECK_MS)
+        expect((await cycles(1)).removed).toEqual([50])
+        expect(pageReads(50)).toBe(2)
+        expect(reads()).toBe(live.length + SOURCE_PAGE_READS_PER_CYCLE - 1)
     })
 })

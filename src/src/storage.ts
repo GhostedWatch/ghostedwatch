@@ -102,6 +102,9 @@ export interface OtherItem {
     muted?: boolean
     // its author deleted it: its words are gone from here, and it's no removal
     deleted?: boolean
+    // a watched user's or feed's item missing from the listing: when its own page was
+    // last read; cleared when the listing has it again
+    checked_at?: number
 }
 
 export interface Options {
@@ -408,6 +411,13 @@ export interface WatchSource {
 export const MAX_SOURCES = 50
 export const MAX_SOURCE_ITEMS = 200
 export const SOURCES_PER_CYCLE = 10
+// An item missing from its source's listing is either removed or deleted by its author,
+// and only its own page says which (runSourceCycle). At most this many such pages are
+// read in one check; the rest wait for the next.
+export const SOURCE_PAGE_READS_PER_CYCLE = 10
+// While it stays missing, its page is read again this often, so a recorded removal its
+// author deletes later still loses its words.
+export const SOURCE_RECHECK_MS = 60 * 60 * 1000
 
 export function sourceKey(kind: 'user' | 'feed', name: string): string {
     return `${kind}:${name.toLowerCase()}`
