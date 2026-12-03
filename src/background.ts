@@ -4,6 +4,14 @@ import api from './src/api'
 import { runCycle } from './src/poller'
 import { runOtherCycle, runSourceCycle, watchOtherFromPage } from './src/other'
 import { beginCheck, endCheck, errorText, logEvent, note } from './src/diaglog'
+import { isArchiveAction } from './src/archive-messages'
+import {
+    handleArchiveMessage,
+    noteTabAddress,
+    forgetTab,
+    archiveSettingsChanged,
+    pruneArchiveDaily,
+} from './src/archive-background'
 import {
     getOptions,
     addOwnItem,
@@ -286,7 +294,18 @@ api.alarms.onAlarm.addListener(alarm => {
         dlog('alarm fired — running cycle')
         setLastAlarm(Date.now())
         cycle()
+        // once a day at most: the personal archive's prune and its line
+        pruneArchiveDaily().catch(() => {})
     }
+})
+
+// Where each tab goes, so a page's saves are kept only for the thread it showed
+// (archive-background.ts); nothing is noted while the archive is off
+api.tabs.onUpdated.addListener((_tabId: number, _info: unknown, tab: chrome.tabs.Tab) => {
+    noteTabAddress(tab, tab.url).catch(() => {})
+})
+api.tabs.onRemoved.addListener((tabId: number) => {
+    forgetTab(tabId).catch(() => {})
 })
 
 api.notifications.onClicked.addListener(async (notifId: string) => {
@@ -307,6 +326,7 @@ api.notifications.onClicked.addListener(async (notifId: string) => {
 })
 
 api.storage.onChanged.addListener((changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area === 'local') archiveSettingsChanged(changes)
     if (area === 'sync' && changes.options) {
         const o = (changes.options.newValue || {}) as { interval?: number; notifyMode?: string; watchButtons?: boolean }
         const interval = o.interval || INTERVAL_DEFAULT
@@ -346,8 +366,13 @@ type Message =
     | { action: 'reconnect' }
     | { action: 'list-removed' }
 
-api.runtime.onMessage.addListener((message: Message, _sender: chrome.runtime.MessageSender, sendResponse: (response?: any) => void) => {
-    dlog('message received:', message.action)
+api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.MessageSender, sendResponse: (response?: any) => void) => {
+    dlog('message received:', message?.action)
+    // The personal archive's messages, each through its guard first
+    if (isArchiveAction((message as { action?: unknown } | undefined)?.action)) {
+        handleArchiveMessage(message, sender).then(sendResponse, () => sendResponse({ ok: false, error: 'failed' }))
+        return true
+    }
     switch (message.action) {
         case 'watch-own':
             if (!isFreshOwnReport(message.comment)) {

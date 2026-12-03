@@ -1,6 +1,7 @@
 import type { CommentStatus, ItemType } from './win-api'
 import { DEFAULT_ORIGIN } from './common'
 import api from './api'
+import { ARCHIVE_DAYS, ARCHIVE_DEFAULT_DAYS } from './archive-messages'
 
 // Storage layout. Only tiny `options` lives in chrome.storage.sync — sync has an
 // 8KB-per-item limit, and the removed/changes maps (which hold recovered text)
@@ -736,4 +737,47 @@ export function setLastAlarm(ts: number): Promise<void> {
 }
 export function getLastAlarm(): Promise<number> {
     return localGet<number>('last_alarm', 0)
+}
+
+// --- the personal archive's settings (archive-*.ts) ---
+// Kept in this browser only, apart from the synced options. Only the background
+// writes them, under its lock: the options page and the popup ask by message, and
+// read them here. resetAt is when it was last turned off or cleared, so a batch read
+// before then is refused. answered: the popup's invite was answered, or the switch
+// was changed anywhere, so the invite isn't shown again.
+export const ARCHIVE_SETTINGS_KEY = 'personal_archive'
+export interface ArchiveSettings {
+    on: boolean
+    days: number
+    resetAt: number
+    answered: boolean
+}
+export const archiveSettingsOf = (stored: unknown): ArchiveSettings => {
+    const s = (stored && typeof stored === 'object' ? stored : {}) as Record<string, unknown>
+    return {
+        on: s.on === true,
+        days: ARCHIVE_DAYS.includes(s.days as number) ? (s.days as number) : ARCHIVE_DEFAULT_DAYS,
+        resetAt: Number(s.resetAt) || 0,
+        answered: s.answered === true,
+    }
+}
+export const getArchiveSettings = async (): Promise<ArchiveSettings> =>
+    archiveSettingsOf(await localGet<unknown>(ARCHIVE_SETTINGS_KEY, null))
+export function setArchiveSettings(
+    changes: { on?: boolean; days?: number; answered?: true; cleared?: true },
+    now = Date.now(),
+): Promise<ArchiveSettings> {
+    return locked(ARCHIVE_SETTINGS_KEY, async () => {
+        const was = await getArchiveSettings()
+        const off = (changes.on === false && was.on) || changes.cleared === true
+        const next = archiveSettingsOf({
+            ...was,
+            ...(changes.on !== undefined && { on: changes.on }),
+            ...(changes.days !== undefined && { days: changes.days }),
+            ...((changes.on !== undefined || changes.answered) && { answered: true }),
+            ...(off && { resetAt: now }),
+        })
+        await localSet({ [ARCHIVE_SETTINGS_KEY]: next })
+        return next
+    })
 }
