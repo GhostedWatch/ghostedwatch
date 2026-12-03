@@ -430,7 +430,8 @@ describe("a watched user's or feed's item that leaves the listing", () => {
         await addSource('user', 'alice')
         site(profile(40, 41, 42))
         await runSourceCycle(ORIGIN)
-        site(profile(40, 42), { 41: { status: true, error: '', comments: [] } })
+        // the site's answer for a comment it doesn't have
+        site(profile(40, 42), { 41: { error: 'comment not found', status: false } })
         expect((await cycles(REMOVAL_CONFIRM_THRESHOLD)).removed).toEqual([41])
         const rec = (await getRemoved())['41']
         expect(rec.hidden).toBe(true)
