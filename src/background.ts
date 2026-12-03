@@ -5,6 +5,7 @@ import { runCycle } from './src/poller'
 import { runOtherCycle, runSourceCycle, watchOtherFromPage } from './src/other'
 import { beginCheck, endCheck, errorText, logEvent, note } from './src/diaglog'
 import { isArchiveAction } from './src/archive-messages'
+import { watchButtonsChanged } from './src/watch-tabs'
 import {
     handleArchiveMessage,
     forgetTab,
@@ -324,6 +325,8 @@ api.notifications.onClicked.addListener(async (notifId: string) => {
 
 api.storage.onChanged.addListener((changes: Record<string, chrome.storage.StorageChange>, area: string) => {
     if (area === 'local') archiveSettingsChanged(changes)
+    // .win tabs' Watch buttons hear what changed for them from here (watch-tabs.ts)
+    watchButtonsChanged(changes, area)
     if (area === 'sync' && changes.options) {
         const o = (changes.options.newValue || {}) as { interval?: number; notifyMode?: string; watchButtons?: boolean }
         const interval = o.interval || INTERVAL_DEFAULT

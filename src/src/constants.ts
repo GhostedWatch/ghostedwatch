@@ -11,6 +11,10 @@ export const NS = 'ghostedwatch'
 // content script.
 export const MSG_SOURCE = 'GHOSTEDWATCH'
 
+// The background's message to .win tabs when what their Watch buttons show changes
+// (watch-tabs.ts sends it, watch-ui.ts takes it).
+export const WATCH_STATE = 'watch-state'
+
 // The scored.co platform's community frontends — the canonical set, taken from the
 // site's own JS bundle. communities.win redirects to scored.co but stays listed as
 // free dormant coverage. MUST stay in sync with the matches in src/manifest.json
