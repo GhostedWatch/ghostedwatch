@@ -1,0 +1,299 @@
+// The personal archive, offline, in the built extension. A fake patriots.win thread
+// loads its comments the way the site does (an XHR for post.json with comments=true)
+// and draws them in the site's comment blocks. Read once while they're live, then
+// again after a ban took one down and its author deleted another: the kept copy shows
+// right under the site's notice, labeled, and the deleted comment's copy is dropped.
+// Off (the default), nothing is kept and no database is made. And a 3,000-comment
+// thread costs the page about the same with the archive on as off.
+import { test, expect } from './fixtures.js'
+
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+// The site's id to uuid encoding (win-api.ts)
+const idToUuid = id => {
+    let n = 0n
+    for (const ch of String(id)) n = n * 256n + BigInt(ch.charCodeAt(0))
+    let out = ''
+    while (n > 0n) {
+        out = BASE62[Number(n % 62n)] + out
+        n /= 62n
+    }
+    return out || '0'
+}
+
+const POST = 7_301_552
+const POST_UUID = idToUuid(POST)
+const THREAD = `https://patriots.win/p/${POST_UUID}/a-thread`
+const BAN_NOTICE = 'Comment removed upon the user being banned.'
+const SWITCH = 'Keep a private copy of comments on thread pages you open'
+
+const comment = (id, author, words, over = {}) => ({
+    id,
+    uuid: idToUuid(id),
+    author,
+    created: Date.now() - 3_600_000,
+    score: 12,
+    content: `<p>${words}</p>`,
+    raw_content: words,
+    is_removed: false,
+    is_deleted: false,
+    removal_source: '',
+    is_edited: false,
+    comment_parent_id: 0,
+    in_reply_to_id: 0,
+    parent_id: POST,
+    parent_uuid: POST_UUID,
+    community: 'TheDonald',
+    child_ids: [],
+    ...over,
+})
+const banned = c => ({ ...c, is_removed: true, removal_source: 'nuke', raw_content: '', content: '' })
+const deleted = c => ({ ...c, is_deleted: true, raw_content: '', content: '', author: 'deleted' })
+
+// The thread page: its script loads the comments once the page has loaded, as the
+// site's bundle does, and draws each in the site's block shape, a removed one with
+// the site's notice in place of its words
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>a thread</title></head><body>
+<div id="comments"></div>
+<script>
+addEventListener('load', () => setTimeout(() => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('GET', '/api/v2/post/post.json?id=${POST}&comments=true')
+    xhr.onload = () => {
+        const notices = { nuke: '${BAN_NOTICE}' }
+        const html = JSON.parse(xhr.responseText).comments.map(c => {
+            const words = c.is_removed ? '<div>' + notices[c.removal_source] + '</div>' : c.is_deleted ? '' : '<div class="content">' + c.content + '</div>'
+            return '<div id="comment-' + c.id + '" class="comment"><div class="vote">&#9650;</div><div class="body">' +
+                '<a class="collapse">[-]</a><span class="author">' + c.author + ' ' + c.score + ' points 1 hour ago</span>' + words +
+                '<div class="actions"><a href="/p/${POST_UUID}/a-thread/c/' + c.uuid + '">permalink</a> <span>reply</span></div>' +
+                '</div><div class="child"></div></div>'
+        }).join('')
+        document.getElementById('comments').innerHTML = html
+        window.__rendered = true
+    }
+    xhr.send()
+}, 50))
+</script>
+</body></html>`
+
+// Serves the thread page and its data, which a test can change between reads
+async function serveThread(context, comments) {
+    const thread = { comments }
+    await context.route(/^https:\/\/([a-z0-9-]+\.)*patriots\.win\//, route => {
+        const req = route.request()
+        if (req.resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: PAGE })
+        if (req.url().includes('/api/v2/post/post.json')) {
+            return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ posts: [], comments: thread.comments, status: true, error: false }),
+            })
+        }
+        return route.fulfill({ status: 404, body: '' })
+    })
+    return thread
+}
+
+const optionsPage = async (context, extensionId) => {
+    const page = await context.newPage()
+    await page.goto(`chrome-extension://${extensionId}/src/options.html`)
+    await expect(page.getByRole('switch', { name: SWITCH })).toBeEnabled()
+    return page
+}
+const usage = page => page.evaluate(() => chrome.runtime.sendMessage({ action: 'archive-usage' }))
+const keptCount = page => usage(page).then(u => u.comments)
+
+// A copy's host and what its closed shadow root holds, read through the DevTools
+// protocol, which sees into closed roots as the page's scripts can't
+async function copyOf(page, id) {
+    const cdp = await page.context().newCDPSession(page)
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+    await cdp.detach()
+    const attr = (n, name) => {
+        const a = n.attributes || []
+        for (let i = 0; i < a.length; i += 2) if (a[i] === name) return a[i + 1]
+        return undefined
+    }
+    const find = n => {
+        if (attr(n, 'data-ghostedwatch-copy') === String(id)) return n
+        for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) {
+            const found = find(c)
+            if (found) return found
+        }
+        return null
+    }
+    const host = find(root)
+    if (!host) return null
+    const texts = []
+    const tags = []
+    const walk = n => {
+        if (n.nodeName === 'STYLE') return
+        if (n.nodeType === 3) texts.push(n.nodeValue)
+        if (n.nodeType === 1) tags.push(n.nodeName)
+        for (const c of n.children || []) walk(c)
+    }
+    for (const shadow of host.shadowRoots || []) walk(shadow)
+    return { mode: host.shadowRoots?.[0]?.shadowRootType, text: texts.join(''), tags }
+}
+
+// Where each copy host sits: the text of the element right before it
+const hostsOnPage = page =>
+    page.evaluate(() =>
+        [...document.querySelectorAll('[data-ghostedwatch-copy]')].map(host => ({
+            id: Number(host.getAttribute('data-ghostedwatch-copy')),
+            after: (host.previousElementSibling?.textContent || '').trim(),
+            inBlock: host.closest('.comment')?.id,
+        })),
+    )
+
+test.describe('personal archive (offline)', () => {
+    test('is off until turned on: a thread read keeps nothing and makes no database, and the popup invites once', async ({
+        context,
+        extensionId,
+    }) => {
+        await serveThread(context, [comment(9_100_001, 'alice', 'first words'), comment(9_100_002, 'bob', 'second')])
+        const thread = await context.newPage()
+        await thread.goto(THREAD)
+        await thread.waitForFunction(() => window.__rendered === true)
+        await thread.waitForTimeout(3000) // past a send
+
+        const options = await optionsPage(context, extensionId)
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'false')
+        await expect(options.locator('.opt-archive-usage')).toHaveText('Nothing saved yet')
+        await expect(options.getByRole('button', { name: 'Clear saved copies' })).toBeDisabled()
+        expect(await keptCount(options)).toBe(0)
+        const databases = await options.evaluate(() => indexedDB.databases().then(list => list.map(d => d.name)))
+        expect(databases).not.toContain('personal-archive')
+
+        // The invite, until it's answered
+        const popup = await context.newPage()
+        await popup.goto(`chrome-extension://${extensionId}/src/popup.html`)
+        await expect(popup.locator('.gw-invite')).toContainText('Keep a private copy of comments you read?')
+        await popup.getByRole('button', { name: 'Not now' }).click()
+        await expect(popup.locator('.gw-invite')).toHaveCount(0)
+        await popup.reload()
+        await expect(popup.locator('.gw-head-title')).toBeVisible()
+        await expect(popup.locator('.gw-invite')).toHaveCount(0)
+        // Answering didn't turn it on
+        expect((await usage(options)).settings).toMatchObject({ on: false, answered: true })
+    })
+
+    test('keeps a thread’s comments, shows a copy under the ban notice, and drops one its author deleted', async ({
+        context,
+        extensionId,
+    }) => {
+        const alice = comment(9_200_001, 'alice', 'still here later')
+        const bob = comment(9_200_002, 'bob', 'what **bob** said, <b>not html</b>\nsecond line')
+        const carol = comment(9_200_003, 'carol', 'carol thought better of it')
+        const served = await serveThread(context, [alice, bob, carol])
+
+        const options = await optionsPage(context, extensionId)
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true')
+
+        // Read while they're live
+        const thread = await context.newPage()
+        await thread.goto(THREAD)
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(3)
+        expect(await hostsOnPage(thread)).toEqual([])
+
+        // Later: bob's account was banned, and carol deleted hers
+        served.comments = [alice, banned(bob), deleted(carol)]
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => hostsOnPage(thread), { timeout: 15000 }).toEqual([
+            { id: bob.id, after: BAN_NOTICE, inBlock: `comment-${bob.id}` },
+        ])
+        const copy = await copyOf(thread, bob.id)
+        expect(copy.mode).toBe('closed')
+        expect(copy.text).toContain('GhostedWatch note')
+        expect(copy.text).toContain('Removed: author banned')
+        expect(copy.text).toMatch(/Your copy, kept in this browser when you opened this thread \d+[sm] ago\./)
+        expect(copy.text).toMatch(/bob · 12 points · 1h( \d+m)? ago/)
+        // The words as written, as text: no markup drawn
+        expect(copy.text).toContain('what **bob** said, <b>not html</b>\nsecond line')
+        expect(copy.tags).not.toContain('B')
+        // The deleted comment's copy is gone; the others stay
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(2)
+
+        // The site moves the comments, then draws them again from the page's markup,
+        // which brings the host back without its copy: the copy is put back, once
+        await thread.evaluate(() => {
+            const list = document.getElementById('comments')
+            list.append(list.firstElementChild)
+        })
+        await thread.waitForTimeout(1000)
+        expect(await hostsOnPage(thread)).toEqual([{ id: bob.id, after: BAN_NOTICE, inBlock: `comment-${bob.id}` }])
+        await thread.evaluate(() => {
+            const list = document.getElementById('comments')
+            list.innerHTML = list.innerHTML
+        })
+        await expect
+            .poll(() => copyOf(thread, bob.id).then(c => c && c.text.includes('what **bob** said')), { timeout: 5000 })
+            .toBe(true)
+        expect(await hostsOnPage(thread)).toEqual([{ id: bob.id, after: BAN_NOTICE, inBlock: `comment-${bob.id}` }])
+
+        // Turned off, the copy leaves the open page at once
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'false')
+        await expect.poll(() => hostsOnPage(thread), { timeout: 5000 }).toEqual([])
+        // Kept, though, until cleared
+        await expect(options.locator('.opt-archive-usage')).toHaveText(/^2 comments, \d+ KB$/)
+        await options.getByRole('button', { name: 'Clear saved copies' }).click()
+        await options.getByRole('button', { name: 'Clear all' }).click()
+        await expect(options.locator('.opt-archive-usage')).toHaveText('Nothing saved yet')
+        expect(await keptCount(options)).toBe(0)
+    })
+
+    test('costs a 3,000-comment thread about the same on as off, at 4x CPU throttling', async ({
+        context,
+        extensionId,
+    }) => {
+        test.setTimeout(150_000)
+        const many = Array.from({ length: 3000 }, (_, i) =>
+            comment(
+                10_000_000 + i,
+                `user${i % 400}`,
+                `comment ${i}: ${'a fairly ordinary sentence about the thread, '.repeat(3)}the end`,
+            ),
+        )
+        await serveThread(context, many)
+        const options = await optionsPage(context, extensionId)
+
+        // Long tasks from the page's start until 6 seconds after it drew the comments
+        const measure = async () => {
+            const page = await context.newPage()
+            await page.addInitScript(() => {
+                window.__longtasks = []
+                new PerformanceObserver(list => {
+                    for (const entry of list.getEntries()) window.__longtasks.push(entry.duration)
+                }).observe({ type: 'longtask', buffered: true })
+            })
+            const cdp = await context.newCDPSession(page)
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+            await page.goto(THREAD)
+            await page.waitForFunction(() => window.__rendered === true, null, { timeout: 60000 })
+            await page.waitForTimeout(6000)
+            const tasks = await page.evaluate(() => window.__longtasks)
+            await cdp.detach()
+            await page.close()
+            const blocking = tasks.reduce((sum, d) => sum + Math.max(0, d - 50), 0)
+            return { count: tasks.length, longest: Math.round(Math.max(0, ...tasks)), blocking: Math.round(blocking) }
+        }
+
+        // On first, so the off run gets any warm caches
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true')
+        const on = await measure()
+        await expect.poll(() => keptCount(options), { timeout: 30000 }).toBe(3000)
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'false')
+        const off = await measure()
+
+        console.log(`3,000-comment thread at 4x CPU: on ${JSON.stringify(on)}, off ${JSON.stringify(off)}`)
+        // The archive reads in idle time and in slices: no long task of its own worth
+        // the name, and little blocking time added to the page's own
+        expect(on.longest).toBeLessThanOrEqual(off.longest + 100)
+        expect(on.blocking).toBeLessThanOrEqual(off.blocking + 250)
+    })
+})
