@@ -24,6 +24,9 @@ function main() {
 
     dlog('content script injected on', location.href)
     stamp('cs', 'injected')
+    // The manifest runs inject.js in the page already (its "world": "MAIN"). This copy
+    // is for a browser without that and for tabs open through an update, which the
+    // manifest's scripts don't reach; where the first copy ran, it does nothing.
     function injectPageScript() {
         const script = document.createElement('script')
         script.src = api.runtime.getURL('src/inject.js')

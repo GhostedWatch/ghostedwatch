@@ -5,8 +5,9 @@
 // right under the site's notice, labeled, and the deleted comment's copy is dropped.
 // A copy that showed for a ban stays, and shows, once its author deletes the comment,
 // even one Watch's restored text showed in its place before.
-// Off (the default), nothing is kept and no database is made. And a 3,000-comment
-// thread costs the page about the same with the archive on as off.
+// A page that asks for its comments while it's still loading, as a reload or a new
+// tab can, is kept too. Off (the default), nothing is kept and no database is made.
+// And a 3,000-comment thread costs the page about the same with the archive on as off.
 import { test, expect } from './fixtures.js'
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -56,10 +57,12 @@ const deleted = c => ({ ...c, is_deleted: true, removal_source: 'deleted', raw_c
 // site's bundle does, and draws each in the site's block shape, a removed one with
 // the site's notice in place of its words. A deleted one is drawn only when it has
 // replies, with "deleted" in its author line, and no vote, words, notice or links.
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>a thread</title></head><body>
-<div id="comments"></div>
+// The early page asks for them from its head instead, while it's still loading, as
+// the site's bundle can on a reload or in a new tab, before anything an extension
+// adds to the page could have run (12-04: 15 to 30 ms before the page script, then).
+const pageHtml = ({ early = false } = {}) => `<!doctype html><html><head><meta charset="utf-8"><title>a thread</title>
 <script>
-addEventListener('load', () => setTimeout(() => {
+function loadComments() {
     const xhr = new XMLHttpRequest()
     xhr.open('GET', '/api/v2/post/post.json?id=${POST}&comments=true')
     xhr.onload = () => {
@@ -74,20 +77,29 @@ addEventListener('load', () => setTimeout(() => {
                 '<a class="collapse">[-]</a><span class="author">' + who + ' ' + c.score + ' points 1 hour ago</span>' + words + actions +
                 '</div><div class="child"></div></div>'
         }).join('')
-        document.getElementById('comments').innerHTML = html
-        window.__rendered = true
+        const draw = () => {
+            document.getElementById('comments').innerHTML = html
+            window.__rendered = true
+        }
+        if (document.readyState === 'loading') addEventListener('DOMContentLoaded', draw)
+        else draw()
     }
     xhr.send()
-}, 50))
+}
+${early ? 'loadComments()' : "addEventListener('load', () => setTimeout(loadComments, 50))"}
 </script>
+</head><body>
+<div id="comments"></div>
 </body></html>`
+const PAGE = pageHtml()
+const EARLY_PAGE = pageHtml({ early: true })
 
 // Serves the thread page and its data, which a test can change between reads
-async function serveThread(context, comments) {
+async function serveThread(context, comments, { page = PAGE } = {}) {
     const thread = { comments }
     await context.route(/^https:\/\/([a-z0-9-]+\.)*patriots\.win\//, route => {
         const req = route.request()
-        if (req.resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: PAGE })
+        if (req.resourceType() === 'document') return route.fulfill({ status: 200, contentType: 'text/html', body: page })
         if (req.url().includes('/api/v2/post/post.json')) {
             return route.fulfill({
                 status: 200,
@@ -184,6 +196,30 @@ test.describe('personal archive (offline)', () => {
         await expect(popup.locator('.gw-invite')).toHaveCount(0)
         // Answering didn't turn it on
         expect((await usage(options)).settings).toMatchObject({ on: false, answered: true })
+    })
+
+    test('keeps a thread whose page asks for its comments while it’s still loading, and again on a reload', async ({
+        context,
+        extensionId,
+    }) => {
+        const alice = comment(9_150_001, 'alice', 'asked for at once')
+        const bob = comment(9_150_002, 'bob', 'before the page had loaded')
+        const served = await serveThread(context, [alice, bob], { page: EARLY_PAGE })
+
+        const options = await optionsPage(context, extensionId)
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true')
+
+        const thread = await context.newPage()
+        await thread.goto(THREAD)
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(2)
+
+        // A reload asks as early: a comment new since is kept too
+        served.comments = [alice, bob, comment(9_150_003, 'carol', 'new since the first read')]
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(3)
     })
 
     test('keeps a thread’s comments, shows a copy under the ban notice, and drops one its author deleted', async ({

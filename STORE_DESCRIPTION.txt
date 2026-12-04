@@ -24,6 +24,9 @@ Features:
 Made in America 🇺🇸 · Independent and private by design.
 
 VERSION HISTORY:
+0.0.9
+Private copies now also cover threads you open in a new tab or reload.
+
 0.0.8
 Optionally keeps private copies of comments you read, shown in place after moderators remove them.
 

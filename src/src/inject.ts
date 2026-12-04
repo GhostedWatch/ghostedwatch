@@ -3,6 +3,13 @@
 // responses — the only reliable way to learn the ids of things the user posts —
 // then forwards what it finds to the content script via window.postMessage. It
 // performs no writes and reads no credentials.
+//
+// The manifest runs it in the page's world at document_start, before the site's own
+// scripts, so the thread tap below sees a page that asks for its comments while it's
+// still loading: a reload, a new tab, a link from elsewhere (12-04: the site asked 15
+// to 30 ms before a copy content.ts puts in the page had run). content.ts still puts
+// one in the page, for a browser that runs content scripts only in their own world
+// and for tabs open through an update; the guards below keep that second copy idle.
 
 import { MSG_SOURCE } from './constants'
 
@@ -98,16 +105,31 @@ declare global {
         __ghostedwatch_thread_tap?: boolean
     }
 }
-if (!window.__ghostedwatch_inject) {
-    window.__ghostedwatch_inject = true
-    installHooks()
+// A browser that doesn't know the manifest's "world" key runs this copy with the
+// content scripts, where the extension's own APIs show (a page's world has none, not
+// even with a runtime some other extension exposes to the site). There it would wrap
+// the content scripts' fetch and XHR, not the page's, so it does nothing, and the
+// copy content.ts puts in the page installs instead.
+export function inContentScriptWorld(): boolean {
+    try {
+        const g = globalThis as any
+        return !!(g.chrome?.runtime?.id || g.browser?.runtime?.id)
+    } catch {
+        return false
+    }
 }
-// The thread tap has a guard of its own, so a tab open through an update that
-// brought it starts passing threads on without a reload, and the create capture
-// above isn't installed twice
-if (!window.__ghostedwatch_thread_tap) {
-    window.__ghostedwatch_thread_tap = true
-    installThreadTap()
+if (!inContentScriptWorld()) {
+    if (!window.__ghostedwatch_inject) {
+        window.__ghostedwatch_inject = true
+        installHooks()
+    }
+    // The thread tap has a guard of its own, so a tab open through an update that
+    // brought it starts passing threads on without a reload, and the create capture
+    // above isn't installed twice
+    if (!window.__ghostedwatch_thread_tap) {
+        window.__ghostedwatch_thread_tap = true
+        installThreadTap()
+    }
 }
 
 // The page's own reads that carry a thread's comments, for the personal archive

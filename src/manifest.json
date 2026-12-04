@@ -1,7 +1,7 @@
 {
     "name": "GhostedWatch",
     "description": "Alerts you when your content on the .win communities (patriots.win, scored.co, and more) is removed. Self-test for shadow bans.",
-    "version": "0.0.8",
+    "version": "0.0.9",
     "permissions": [
         "notifications",
         "alarms",
@@ -62,6 +62,22 @@
                 "src/content.js"
             ],
             "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "https://*.scored.co/*",
+                "https://*.patriots.win/*",
+                "https://*.communities.win/*",
+                "https://*.kotakuinaction2.win/*",
+                "https://*.greatawakening.win/*",
+                "https://*.conspiracies.win/*",
+                "https://*.omegacanada.win/*"
+            ],
+            "js": [
+                "src/inject.js"
+            ],
+            "run_at": "document_start",
+            "world": "MAIN"
         }
     ],
     "background": {

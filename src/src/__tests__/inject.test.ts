@@ -179,3 +179,49 @@ describe('a thread the page reads', () => {
         expect(posted.map(m => m.type)).toEqual(['thread-data'])
     })
 })
+
+// The manifest runs the script in the page's world. A browser that doesn't know that
+// runs it with the content scripts, where the extension's APIs show: there it leaves
+// fetch and XHR alone, and the copy content.ts puts in the page installs instead.
+describe('where it runs', () => {
+    const THREAD = 'https://patriots.win/api/v2/post/post.json?id=8963645&comments=true'
+    const freshPage = () => {
+        posted = []
+        const fetch = async () => new Response('{}')
+        ;(globalThis as any).window = { location: { origin: 'https://patriots.win' }, postMessage: (msg: unknown) => posted.push(msg), fetch }
+        ;(globalThis as any).XMLHttpRequest = class extends FakeXHR {}
+        return fetch
+    }
+    const runIn = async (apis: Record<string, unknown>) => {
+        const fetch = freshPage()
+        Object.assign(globalThis, apis)
+        try {
+            vi.resetModules()
+            await import('../inject')
+        } finally {
+            for (const name of Object.keys(apis)) delete (globalThis as any)[name]
+        }
+        return fetch
+    }
+    const wrapped = (fetch: unknown) => ({
+        fetch: window.fetch !== fetch,
+        xhr: Object.prototype.hasOwnProperty.call((globalThis as any).XMLHttpRequest.prototype, 'open'),
+        guards: [window.__ghostedwatch_inject, window.__ghostedwatch_thread_tap],
+    })
+
+    it('does nothing where the extension’s runtime shows, in either browser', async () => {
+        for (const apis of [{ chrome: { runtime: { id: 'hleanmpamephknfghnahmglphepkhmkp' } } }, { browser: { runtime: { id: 'ghostedwatch@reveddit.com' } } }]) {
+            const fetch = await runIn(apis)
+            expect(wrapped(fetch)).toEqual({ fetch: false, xhr: false, guards: [undefined, undefined] })
+            await window.fetch(THREAD)
+            expect(posted).toEqual([])
+        }
+    })
+
+    it('installs in the page, also where another extension exposes a runtime to the site', async () => {
+        for (const apis of [{}, { chrome: { runtime: { sendMessage() {}, connect() {} } } }]) {
+            const fetch = await runIn(apis)
+            expect(wrapped(fetch)).toEqual({ fetch: true, xhr: true, guards: [true, true] })
+        }
+    })
+})
