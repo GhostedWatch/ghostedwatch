@@ -32,14 +32,17 @@ them again a few hours later.
    Options tab moves this one's switch too.
 5. On another profile, or after removing and reloading the dev build, click
    **Turn on** in the popup's invite instead. The card turns green: "Your personal
-   archive is on". The welcome page's **Turn on** (opened at install) does the
-   same and then says "On. You can turn it off in Options."
+   archive is on". The welcome page's **Turn on** does the same and then says
+   "On. You can turn it off in Options." Nothing opens that page now (install opens
+   patriots.win), so open src/welcome.html at the extension's own address.
 
 ### Keeping copies
 
 6. Open a busy thread on patriots.win, then a comment's own page (its
    **permalink**), then a thread on scored.co. On a long thread, click a
-   "view more" or "continue this thread" link.
+   "view more" or "continue this thread" link. Open some threads by clicking
+   through the site and others in a new tab, from the address bar or by reloading:
+   each is kept either way (0.0.8 kept only the first kind).
 7. Back in Options (switch tabs so it refreshes), the usage line counts comments
    and their size.
 8. Chrome only: leave the browser idle for two minutes so the extension's worker
