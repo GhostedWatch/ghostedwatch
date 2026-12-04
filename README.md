@@ -191,18 +191,22 @@ yarn publish:firefox       # AMO: fresh prod build → source.zip (git archive o
                            #   updates the store description through the AMO API.
 yarn publish:firefox:text  # only push STORE_DESCRIPTION.txt to the AMO listing
 yarn publish:release       # the version's GitHub release, once every store has
-                           #   it and its commit is pushed (publish:all runs it
-                           #   last; --dry-run shows it without making it)
+                           #   it, pushing its commit first when GitHub lacks it
+                           #   (publish:all runs it last; --dry-run shows it
+                           #   without making it)
 yarn publish:log           # what went to which store, when, and what failed
 ```
 
 The GitHub release, which [INSTALL.md](INSTALL.md) points to, holds the
 `chrome.zip` the Chrome Web Store took (kept in `release-files/`, gitignored)
 and `firefox.xpi`, the package Mozilla signed, downloaded from AMO once it's
-signed. It tags the commit the stores got, only once that commit is on GitHub:
-it never pushes. It runs `gh`, signed in to an account that can write to the
-repo. The release is the latest at once, while Chrome may still be reviewing
-the version. If a store refuses it, pull it back:
+signed. It tags the commit the stores got on GitHub's main. When that commit
+isn't there yet, it pushes it there first: that commit alone, never your main's
+later commits and never forced, and only when your main has it and the push is
+a fast-forward of GitHub's main. Otherwise it says why it didn't push: push,
+then run `yarn publish:release`. It runs `gh`, signed in to an account that can
+write to the repo, and `git push` to origin. The release is the latest at once,
+while Chrome may still be reviewing the version. If a store refuses it, pull it back:
 `gh release edit v<version> --prerelease` (GitHub never makes a pre-release the
 latest), or delete the release.
 
