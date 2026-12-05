@@ -44,7 +44,10 @@ site's removal notice and labeled as your copy.
 - **Where:** in this browser only, in the extension's own storage. It isn't
   synced, and the site's scripts can't read it. A copy shown on the page is drawn
   where the site's scripts can't read its words, though they can see that
-  something was added there.
+  something was added there. A script in the page, the site's own or another
+  extension's, can still find out whether you have a copy of a comment, by
+  making it look removed and seeing whether a copy appears. That tells it you
+  opened the comment's thread while the comment was up.
 - **No requests of its own:** it keeps what the page has already loaded from the
   site, and sends nothing anywhere.
 - **How long:** 7 days after you last saw a comment, or 30 or 90 if you choose, and
