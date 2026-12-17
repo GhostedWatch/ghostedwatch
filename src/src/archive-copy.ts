@@ -10,6 +10,7 @@ import { APP_NAME, NS } from './constants'
 import type { ShownCopy } from './archive-messages'
 import { removalSourceTooltip } from './removal-sources'
 import { fullTimestamp, prettyAgo } from './time'
+import { DARK_ATTR } from './page-theme'
 
 export const COPY_CLASS = `${NS}-copy`
 export const COPY_ATTR = `data-${NS}-copy`
@@ -50,6 +51,12 @@ const STYLES = `
 .name { font-weight: 600; }
 .when { cursor: help; }
 .words { white-space: pre-wrap; word-break: break-word; }
+/* the site's Dark Mode (page-theme.ts): its own light text */
+:host([${DARK_ATTR}]) .copy { color: rgba(255, 255, 255, 0.87); }
+:host([${DARK_ATTR}]) .from a { color: #ff7a45; }
+:host([${DARK_ATTR}]) .detail,
+:host([${DARK_ATTR}]) .points,
+:host([${DARK_ATTR}]) .when { color: rgba(255, 255, 255, 0.6); }
 `
 
 // The pill by who removed it, as the site's data names it. The tooltip is the site's

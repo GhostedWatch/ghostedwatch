@@ -3,6 +3,7 @@ import api, { extensionAlive } from './api'
 import { setRemovedSet, startHighlighting, type RemovedLite } from './highlight'
 import { startWatchButtons } from './watch-ui'
 import { startArchivePage } from './archive-page'
+import { startThreadNote } from './thread-note'
 
 export {} // module scope
 
@@ -132,6 +133,8 @@ function main() {
     startArchivePage()
     injectPageScript()
     startHighlighting()
+    // after the archive, so each pass places the copies before the note lists them
+    startThreadNote()
     startWatchButtons()
     refreshHighlights()
     captureLoop()

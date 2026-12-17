@@ -7,8 +7,8 @@ import { ARCHIVE_DAYS, ARCHIVE_DEFAULT_DAYS } from './archive-messages'
 // 8KB-per-item limit, and the removed/changes maps (which hold recovered text)
 // blow past it. Everything else uses chrome.storage.local (10MB, no per-item cap).
 //   local.removed, local.changes, local.own_items, local.notified_ids,
-//   local.notif_targets, local.last_*, local.backfilled_users, local.deep_checked, local.auth,
-//   local.session_checks
+//   local.notif_targets, local.tab_focus, local.last_*, local.backfilled_users,
+//   local.deep_checked, local.auth, local.session_checks
 //   sync.options
 
 // One of the user's own comments we've seen (via post-time capture or the
@@ -703,6 +703,42 @@ export function setNotifTargets(id: string, targets: NotifTarget[]): Promise<voi
 export async function getNotifTargets(id: string): Promise<NotifTarget[]> {
     const m = await localGet<Record<string, NotifTarget[]>>('notif_targets', {})
     return m[id] || []
+}
+
+// --- what a page an alert opened scrolls to (thread-note.ts) ---
+// By tab, for the page the click opened: the page asks once, as soon as its comments
+// show, and the entry goes. One never asked for goes after TAB_FOCUS_MS. Nothing goes in
+// the page's address.
+export const TAB_FOCUS_MS = 2 * 60 * 1000
+const MAX_TAB_FOCUS = 20
+interface TabFocus {
+    targets: NotifTarget[]
+    at: number
+}
+// A time ahead of now means the clock went back: that one counts as gone
+const freshFocus = (f: TabFocus | undefined, now: number): f is TabFocus =>
+    !!f && Array.isArray(f.targets) && now >= f.at && now - f.at < TAB_FOCUS_MS
+export function setTabFocus(tabId: number, targets: NotifTarget[], now = Date.now()): Promise<void> {
+    return locked('tab_focus', async () => {
+        const m = await localGet<Record<string, TabFocus>>('tab_focus', {})
+        // the newest, by when each was set (keys that are numbers list in number order)
+        const kept = Object.entries(m)
+            .filter(([tab, f]) => tab !== String(tabId) && freshFocus(f, now))
+            .sort(([, a], [, b]) => a.at - b.at)
+            .slice(-(MAX_TAB_FOCUS - 1))
+        await localSet({ tab_focus: Object.fromEntries([...kept, [String(tabId), { targets, at: now }]]) })
+    })
+}
+// The tab's targets, once: what it asked for goes, and so does anything gone stale
+export function takeTabFocus(tabId: number, now = Date.now()): Promise<NotifTarget[]> {
+    return locked('tab_focus', async () => {
+        const m = await localGet<Record<string, TabFocus>>('tab_focus', {})
+        const all = Object.entries(m)
+        const kept = all.filter(([tab, f]) => tab !== String(tabId) && freshFocus(f, now))
+        if (kept.length !== all.length) await localSet({ tab_focus: Object.fromEntries(kept) })
+        const mine = m[String(tabId)]
+        return freshFocus(mine, now) ? mine.targets : []
+    })
 }
 
 // --- misc local state ---

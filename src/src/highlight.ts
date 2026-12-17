@@ -4,6 +4,7 @@
 import { APP_NAME, NS } from './constants'
 import api, { extensionAlive } from './api'
 import { isKnownRemovalSource, isRemovalPlaceholder, removalSourceLabel, removalSourceTooltip } from './removal-sources'
+import { DARK_ATTR, followTheme } from './page-theme'
 
 // All injected class/attribute names derive from the NS prefix (DRY + distinctive).
 const C = {
@@ -33,6 +34,14 @@ export interface RemovedLite {
     // "removed" placeholder when we have it.
     text?: string
     title?: string
+    // for the note at the top of a thread (thread-note.ts): its thread, whose it is
+    // (your own, or one you watch, with its author), and when the removal was seen,
+    // unless the history scan or a read of older pages found it (backfill)
+    post_uuid?: string
+    source?: 'own' | 'other'
+    author?: string
+    observed_utc?: number
+    backfill?: boolean
 }
 
 let removedByUuid = new Map<string, RemovedLite>()
@@ -52,6 +61,11 @@ export function setRemovedSet(list: RemovedLite[]): void {
 
 export function restoresComment(id: number): boolean {
     return restoredCommentIds.has(id)
+}
+
+// Every removal record the background listed, for the note at the top of a thread
+export function removedRecords(): RemovedLite[] {
+    return [...removedByUuid.values()]
 }
 
 // What else keeps its marks on the page through the site's redraws (the personal
@@ -300,8 +314,11 @@ function syncRestored(target: HTMLElement, anchor: Element, rec: RemovedLite): v
         const actions = childContaining(target, anchor) // the action row holding the permalink
         if (actions) target.insertBefore(restored, actions)
         else target.appendChild(restored)
+        followTheme(restored)
     } else if (!needed && box) {
         box.remove()
+    } else if (box) {
+        followTheme(box)
     }
 }
 
@@ -379,6 +396,8 @@ function injectStyles(): void {
             color: #1a1a1b; white-space: pre-wrap; word-break: break-word; }
         .${C.recoveredLabel} { display: block; font-size: 10px; font-weight: 700; text-transform: uppercase;
             letter-spacing: 0.04em; color: #d93a00; margin-bottom: 3px; }
+        .${C.recovered}[${DARK_ATTR}] { color: rgba(255, 255, 255, 0.87); }
+        .${C.recovered}[${DARK_ATTR}] .${C.recoveredLabel} { color: #ff7a45; }
         .${C.tooltip} { position: absolute; z-index: 2147483647; display: none; pointer-events: none;
             background: #111; color: #fff; font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             padding: 6px 9px; border-radius: 6px; max-width: 320px; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }

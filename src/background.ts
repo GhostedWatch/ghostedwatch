@@ -1,5 +1,5 @@
 import { APP_NAME, WIN_TAB_PATTERNS } from './src/constants'
-import { ALARM_NAME, clampInterval, setAlarm, setUnseenBadge, createNotification, createTab, permalink } from './src/common'
+import { ALARM_NAME, clampInterval, setAlarm, setUnseenBadge, createNotification, alertOpens } from './src/common'
 import api from './src/api'
 import { runCycle } from './src/poller'
 import { runOtherCycle, runSourceCycle, watchOtherFromPage } from './src/other'
@@ -31,6 +31,8 @@ import {
     markAllRemovedSeen,
     setNotifTargets,
     getNotifTargets,
+    setTabFocus,
+    takeTabFocus,
     getLastOrigin,
     setLastAlarm,
     getLastAlarm,
@@ -306,22 +308,29 @@ api.tabs.onRemoved.addListener((tabId: number) => {
     forgetTab(tabId).catch(() => {})
 })
 
-api.notifications.onClicked.addListener(async (notifId: string) => {
+// An alert's click opens what it was about. A page of a thread then scrolls to it, or
+// to the note listing a thread's removals (thread-note.ts): the tab asks once for what
+// this click was about, so nothing goes in the address. Its page's ask waits for what
+// it asks for to be stored.
+let focusStored: Promise<unknown> = Promise.resolve()
+async function openFromAlert(notifId: string): Promise<void> {
     const targets = await getNotifTargets(notifId)
-    const origin = await getLastOrigin()
-    let url: string
-    if (targets.length === 1) {
-        url = permalink(targets[0].post_uuid, targets[0].uuid, targets[0].type, origin)
-    } else if (targets.length > 1 && targets.every(t => t.post_uuid === targets[0].post_uuid)) {
-        url = `${origin}/p/${targets[0].post_uuid}/`
-    } else {
-        url = api.runtime.getURL('src/history.html')
-    }
-    createTab(url)
+    const { url, focus } = alertOpens(targets, await getLastOrigin(), api.runtime.getURL('src/history.html'))
+    const storing = api.tabs.create({ url, active: true }).then(tab => {
+        if (focus.length && tab?.id != null) return setTabFocus(tab.id, focus)
+    })
+    focusStored = storing.catch(() => {})
+    await focusStored
     api.notifications.clear(notifId)
     await markAllRemovedSeen()
     setUnseenBadge(0)
+}
+api.notifications.onClicked.addListener((notifId: string) => {
+    openFromAlert(notifId).catch(() => {})
 })
+// The end-to-end tests click an alert this way: a system notification can't be clicked
+// from them. Development builds only.
+if (__DEV__) (globalThis as { __gwOpenAlert?: (id: string) => Promise<void> }).__gwOpenAlert = openFromAlert
 
 api.storage.onChanged.addListener((changes: Record<string, chrome.storage.StorageChange>, area: string) => {
     if (area === 'local') archiveSettingsChanged(changes)
@@ -365,6 +374,7 @@ type Message =
     | { action: 'get-auth-status' }
     | { action: 'reconnect' }
     | { action: 'list-removed' }
+    | { action: 'take-focus' }
 
 api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.MessageSender, sendResponse: (response?: any) => void) => {
     dlog('message received:', message?.action)
@@ -478,10 +488,31 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
                             hidden: r.hidden,
                             text: r.text,
                             title: r.title,
+                            // for the note at the top of a thread (thread-note.ts)
+                            post_uuid: r.post_uuid,
+                            source: r.source === 'other' ? 'other' : 'own',
+                            author: r.source === 'other' ? r.author || '' : '',
+                            observed_utc: r.observed_utc,
+                            backfill: r.backfill === true,
                         })),
                 }),
             )
             return true
+        case 'take-focus': {
+            // what the alert that opened this tab was about, once (openFromAlert)
+            const tabId = sender.tab?.id
+            if (tabId == null) {
+                sendResponse({ targets: [] })
+                return false
+            }
+            focusStored
+                .then(() => takeTabFocus(tabId))
+                .then(
+                    targets => sendResponse({ targets }),
+                    () => sendResponse({ targets: [] }),
+                )
+            return true
+        }
         default:
             return false
     }

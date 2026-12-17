@@ -7,6 +7,7 @@
 // even one Watch's restored text showed in its place before.
 // A page that asks for its comments while it's still loading, as a reload or a new
 // tab can, is kept too. Off (the default), nothing is kept and no database is made.
+// On a page in the site's Dark Mode, a copy reads light on dark.
 // And a 3,000-comment thread costs the page about the same with the archive on as off.
 import { test, expect } from './fixtures.js'
 
@@ -60,7 +61,8 @@ const deleted = c => ({ ...c, is_deleted: true, removal_source: 'deleted', raw_c
 // The early page asks for them from its head instead, while it's still loading, as
 // the site's bundle can on a reload or in a new tab, before anything an extension
 // adds to the page could have run (12-04: 15 to 30 ms before the page script, then).
-const pageHtml = ({ early = false } = {}) => `<!doctype html><html><head><meta charset="utf-8"><title>a thread</title>
+// With `dark`, the page is in the site's Dark Mode: light text on dark.
+const pageHtml = ({ early = false, dark = false } = {}) => `<!doctype html><html><head><meta charset="utf-8"><title>a thread</title>
 <script>
 function loadComments() {
     const xhr = new XMLHttpRequest()
@@ -88,11 +90,12 @@ function loadComments() {
 }
 ${early ? 'loadComments()' : "addEventListener('load', () => setTimeout(loadComments, 50))"}
 </script>
-</head><body>
+</head><body${dark ? ' style="background: rgb(22, 22, 22); color: rgba(255, 255, 255, 0.87)"' : ''}>
 <div id="comments"></div>
 </body></html>`
 const PAGE = pageHtml()
 const EARLY_PAGE = pageHtml({ early: true })
+const DARK_PAGE = pageHtml({ dark: true })
 
 // Serves the thread page and its data, which a test can change between reads
 async function serveThread(context, comments, { page = PAGE } = {}) {
@@ -154,6 +157,37 @@ async function copyOf(page, id) {
     }
     for (const shadow of host.shadowRoots || []) walk(shadow)
     return { mode: host.shadowRoots?.[0]?.shadowRootType, text: texts.join(''), tags, pillTitle }
+}
+
+// Colors in a copy's closed shadow root: its text, its time, and the name that opens the options
+async function copyColors(page, id) {
+    const cdp = await page.context().newCDPSession(page)
+    try {
+        const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+        const find = n => {
+            const a = n.attributes || []
+            for (let i = 0; i < a.length; i += 2) if (a[i] === 'data-ghostedwatch-copy' && a[i + 1] === String(id)) return n
+            for (const c of n.children || []) {
+                const found = find(c)
+                if (found) return found
+            }
+            return null
+        }
+        const host = find(root)
+        if (!host?.shadowRoots?.[0]) return null
+        const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: host.shadowRoots[0].backendNodeId })
+        const { result } = await cdp.send('Runtime.callFunctionOn', {
+            objectId: object.objectId,
+            functionDeclaration: function () {
+                const color = s => getComputedStyle(this.querySelector(s)).color
+                return [color('.copy'), color('.when'), color('.from a')]
+            }.toString(),
+            returnByValue: true,
+        })
+        return result.value
+    } finally {
+        await cdp.detach()
+    }
 }
 
 // Where each copy host sits: the text of the element right before it
@@ -263,10 +297,13 @@ test.describe('personal archive (offline)', () => {
 
         // The site moves the comments, then draws them again from the page's markup,
         // which brings the host back without its copy: the copy is put back, once
-        await thread.evaluate(() => {
+        const moved = await thread.evaluate(() => {
             const list = document.getElementById('comments')
-            list.append(list.firstElementChild)
+            // a comment, not the note at the top of the thread, which is first by now
+            list.append(list.querySelector(':scope > .comment'))
+            return list.lastElementChild.id
         })
+        expect(moved).toBe(`comment-${alice.id}`)
         await thread.waitForTimeout(1000)
         expect(await hostsOnPage(thread)).toEqual([{ id: bob.id, after: BAN_NOTICE, inBlock: `comment-${bob.id}` }])
         await thread.evaluate(() => {
@@ -312,6 +349,24 @@ test.describe('personal archive (offline)', () => {
         await options.getByRole('button', { name: 'Clear all' }).click()
         await expect(options.locator('.opt-archive-usage')).toHaveText('Nothing saved yet')
         expect(await keptCount(options)).toBe(0)
+    })
+
+    test('a copy reads light on dark on a page in the site’s Dark Mode', async ({ context, extensionId }) => {
+        const dan = comment(9_250_001, 'dan', 'said on a dark page')
+        const served = await serveThread(context, [dan], { page: DARK_PAGE })
+        const options = await optionsPage(context, extensionId)
+        await options.getByRole('switch', { name: SWITCH }).click()
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true')
+        const thread = await context.newPage()
+        await thread.goto(THREAD)
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => keptCount(options), { timeout: 15000 }).toBe(1)
+
+        served.comments = [banned(dan)]
+        await thread.reload()
+        await thread.waitForFunction(() => window.__rendered === true)
+        await expect.poll(() => hostsOnPage(thread), { timeout: 15000 }).toEqual([{ id: dan.id, after: BAN_NOTICE, inBlock: `comment-${dan.id}` }])
+        expect(await copyColors(thread, dan.id)).toEqual(['rgba(255, 255, 255, 0.87)', 'rgba(255, 255, 255, 0.6)', 'rgb(255, 122, 69)'])
     })
 
     test('shows on a copy that showed for a ban once its author deletes the comment, after its author line', async ({

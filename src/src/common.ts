@@ -1,4 +1,5 @@
 import api from './api'
+import type { NotifTarget } from './storage'
 
 export const ALARM_NAME = 'win-notifyme'
 
@@ -36,10 +37,6 @@ export function setWarningBadge(errorStatus?: string): void {
     }
 }
 
-export function createTab(url: string): void {
-    api.tabs.create({ url, active: true })
-}
-
 export const DEFAULT_ORIGIN = 'https://patriots.win'
 
 export function permalink(
@@ -50,6 +47,20 @@ export function permalink(
 ): string {
     if (type === 'post') return `${origin}/p/${postUuid}/`
     return `${origin}/p/${postUuid}/x/c/${uuid}`
+}
+
+// What a click on an alert opens, and what that page then scrolls to (thread-note.ts):
+// one item's own page, scrolled to it; a thread its items share, scrolled to the note
+// listing them; History for items in more than one thread.
+export function alertOpens(
+    targets: NotifTarget[],
+    origin: string,
+    historyUrl: string,
+): { url: string; focus: NotifTarget[] } {
+    const [first] = targets
+    if (targets.length === 1) return { url: permalink(first.post_uuid, first.uuid, first.type, origin), focus: targets }
+    if (first && targets.every(t => t.post_uuid === first.post_uuid)) return { url: `${origin}/p/${first.post_uuid}/`, focus: targets }
+    return { url: historyUrl, focus: [] }
 }
 
 export function createNotification({

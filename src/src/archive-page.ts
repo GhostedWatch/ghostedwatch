@@ -13,6 +13,7 @@ import { childContaining, ownPermalink, onPagePass, restoresComment } from './hi
 import { postOfPath } from './thread-address'
 import { idToUuid } from './win-api'
 import { COPY_ATTR, COPY_BY_ATTR, COPY_CLASS, copyHost } from './archive-copy'
+import { followTheme } from './page-theme'
 import {
     ARCHIVE_STATE,
     ARCHIVE_SAVE,
@@ -396,9 +397,46 @@ function take(data: ThreadData) {
     if (!post) return
     if (!view || view.stopped || view.post !== post) {
         stopView()
-        view = new PageView(post, message, placeCopies)
+        view = new PageView(post, message, copiesChanged)
     }
     view.receive(data)
+}
+
+// What else follows this page's copies: the note at the top of the thread
+// (thread-note.ts), which lists them, those whose comments aren't on the page too
+const copyListeners: Array<() => void> = []
+export function onCopiesChange(listener: () => void): void {
+    copyListeners.push(listener)
+}
+function copiesChanged() {
+    placeCopies()
+    for (const listener of copyListeners) {
+        try {
+            listener()
+        } catch {
+            /* one listener failing leaves the page's copies */
+        }
+    }
+}
+
+// A copy this page shows, or would where its comment isn't on the page
+export interface CopyShown {
+    id: number
+    author: string
+    text: string
+    source: string
+    deleted: boolean
+}
+// This page's copies: none for a view of another thread, or one stopped
+export function shownCopies(): CopyShown[] {
+    if (!view || view.stopped || postOfPath(window.location.pathname) !== view.post) return []
+    return [...view.copies].map(([id, entry]) => ({
+        id,
+        author: entry.copy.author,
+        text: entry.copy.text,
+        source: entry.source,
+        deleted: entry.deleted === true,
+    }))
 }
 
 // A comment's own body column: the child of its block holding its own permalink
@@ -459,6 +497,7 @@ export function placeCopies() {
         const entry = copies?.get(id)
         const anchor = entry && !watchShows(id, entry) ? anchorOf(id, entry) : null
         if (!madeHosts.has(host) || !anchor || afterAnchor(anchor, build) !== host) host.remove()
+        else followTheme(host)
     })
     for (const [id, entry] of copies || []) {
         if (watchShows(id, entry)) continue
@@ -468,6 +507,7 @@ export function placeCopies() {
         const host = copyHost(entry.copy, entry.source, entry.deleted)
         madeHosts.add(host)
         anchor.after(host)
+        followTheme(host)
     }
 }
 
@@ -487,7 +527,7 @@ export function startArchivePage() {
         if (request?.action === ARCHIVE_DROPPED) {
             if (!Array.isArray(request.ids)) return
             view?.dropped(request.ids.filter(isId))
-            placeCopies()
+            copiesChanged()
             return
         }
         if (request?.action !== ARCHIVE_CHANGED) return
@@ -495,7 +535,7 @@ export function startArchivePage() {
             // Off, or cleared: what this page read goes unsaved, and its copies come
             // off the page. Cleared while on, saving starts again with the next data.
             stopView(false)
-            placeCopies()
+            copiesChanged()
         }
         pending = []
         state = request.on ? 'on' : 'off'
@@ -512,4 +552,5 @@ export const _resetArchivePage = () => {
     state = 'unknown'
     pending = []
     started = false
+    copyListeners.length = 0
 }

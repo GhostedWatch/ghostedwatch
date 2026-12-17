@@ -7,14 +7,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 const page = { pathname: '/p/x/' }
 const sentByPage: any[] = []
 let stateAnswer: unknown = { ok: true, on: true }
+let pageAnswer: (msg: any) => unknown = () => ({ ok: true })
 ;(globalThis as any).window = { location: page }
-;(globalThis as any).document = { prerendering: false, addEventListener() {}, querySelectorAll: () => [] }
+;(globalThis as any).document = { prerendering: false, addEventListener() {}, querySelectorAll: () => [], getElementById: () => null }
 ;(globalThis as any).chrome = {
     runtime: {
         id: 'ghost',
         sendMessage: async (msg: any) => {
             sentByPage.push(msg)
-            return msg.action === 'archive-state' ? stateAnswer : { ok: true }
+            return msg.action === 'archive-state' ? stateAnswer : pageAnswer(msg)
         },
     },
 }
@@ -27,6 +28,8 @@ import {
     threadComments,
     pageComment,
     receiveThreadData,
+    shownCopies,
+    onCopiesChange,
     _resetArchivePage,
 } from '../archive-page'
 import { setRemovedSet } from '../highlight'
@@ -82,6 +85,7 @@ beforeEach(() => {
     answer = () => ({ ok: true })
     copiesChanged = 0
     stateAnswer = { ok: true, on: true }
+    pageAnswer = () => ({ ok: true })
     page.pathname = `/p/${idToUuid(POST)}/a-title/`
     setRemovedSet([])
     _resetArchivePage()
@@ -365,5 +369,20 @@ describe('the thread data a page passes on', () => {
         receiveThreadData({ kind: 'post', at: NOW, body: thread([live(4)]) })
         await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 100)
         expect(sentByPage).toEqual([])
+    })
+})
+
+describe('the copies a page shows, for the note at the top of the thread', () => {
+    it('lists them, those its comments aren’t drawn for too, tells who follows them, and has none for another thread', async () => {
+        const kept = { id: 2, author: 'someone', text: 'Kept words', readAt: NOW - 1000, created: NOW - 5000, score: 3, edited: false }
+        pageAnswer = msg => (msg.action === ARCHIVE_SHOW ? { ok: true, copies: [kept], later: [] } : { ok: true })
+        let told = 0
+        onCopiesChange(() => told++)
+        receiveThreadData({ kind: 'post', at: NOW, body: thread([live(1), removed(2, 'nuke')]) })
+        await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 100)
+        expect(shownCopies()).toEqual([{ id: 2, author: 'someone', text: 'Kept words', source: 'nuke', deleted: false }])
+        expect(told).toBe(1)
+        page.pathname = `/p/${idToUuid(OTHER)}/another/`
+        expect(shownCopies()).toEqual([])
     })
 })
