@@ -147,10 +147,10 @@ function buildBanner(rec: RemovedLite): HTMLElement {
     tag.addEventListener('click', () => api.runtime.sendMessage({ action: 'open-options' }))
     banner.appendChild(tag)
 
-    // always state "removed" explicitly
+    // always state "removed" explicitly, and on your own, that it's yours (the user, 12-17)
     const word = document.createElement('span')
     word.className = C.word
-    word.textContent = 'removed'
+    word.textContent = rec.source === 'other' ? 'removed' : rec.type === 'post' ? 'your post removed' : 'your comment removed'
     banner.appendChild(word)
 
     // who/how, when the site told us a recognizable source

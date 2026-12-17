@@ -3,8 +3,10 @@
 // header, the comment form, then the comment blocks, drawn after the page loads) lists
 // the removals GhostedWatch recorded for it: the ones on the page as lines that scroll
 // to them, the others with their words. A click on an alert opens the thread, or the
-// one item's page, and the page scrolls to the note, or to that item. A page opened any
-// other way, by a re-approval's alert, or where the reader moves first, stays put.
+// one item's page, and the page scrolls to the note, or to that item. Your own come
+// first in the note, as "You" in red, and their banners on the page say they're yours.
+// A page opened any other way, by a re-approval's alert, or where the reader moves
+// first, stays put.
 // In the site's Dark Mode (its app root's class, light text on dark), the note and
 // the restored text under a removal notice read light on dark, and follow the switch.
 import { test, expect } from './fixtures.js'
@@ -152,6 +154,7 @@ const readNote = page =>
             from: this.querySelector('.from')?.textContent,
             status: this.querySelector('.status')?.textContent,
             jumps: all('button.jump').map(b => b.textContent),
+            you: all('.name.you').map(n => [n.textContent, getComputedStyle(n).color, getComputedStyle(n).fontWeight]),
             awayHead: this.querySelector('.away')?.textContent,
             away: all('li.off').map(li => ({
                 text: li.textContent,
@@ -196,12 +199,23 @@ test.describe('the note at the top of a thread (offline)', () => {
         expect(mode).toBe('closed')
         expect(note.from).toBe('GhostedWatch note')
         expect(note.status).toBe('Removed in this thread: your comment, 4 comments you watch')
-        // the newest removal first; another thread's isn't listed
+        // yours first, then the newest removal first; another thread's isn't listed
         expect(note.jumps).toEqual([
+            'You Removed by filter 30m ago “my own words, still shown to me”',
             'bob Removed by moderators 10m ago “what bob said”',
             'alice Removed by moderators 20m ago “what alice said”',
-            'You Removed by filter 30m ago “my own words, still shown to me”',
         ])
+        // "You" in GhostedWatch's red, and bold
+        expect(note.you).toEqual([['You', 'rgb(196, 52, 0)', '700']])
+        // on the page, your own comment's banner says it's yours; a watched one's doesn't
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    ids => ids.map(id => document.querySelector(`#comment-${id} .ghostedwatch-word`)?.textContent),
+                    [O, A, B],
+                ),
+            )
+            .toEqual(['your comment removed', 'removed', 'removed'])
         // the ones this page doesn't show
         expect(note.awayHead).toBe('Elsewhere in the thread:')
         expect(note.away).toEqual([
@@ -229,7 +243,7 @@ test.describe('the note at the top of a thread (offline)', () => {
         const body = `#comment-${B} > .body`
         expect(await inView(page, body)).toBe(false)
         await inNote(page, function () {
-            this.querySelectorAll('button.jump')[0].click()
+            this.querySelectorAll('button.jump')[1].click()
         })
         await expect.poll(() => page.evaluate(s => document.querySelector(s).classList.contains('ghostedwatch-flash'), body)).toBe(true)
         await expect.poll(() => inView(page, body)).toBe(true)
@@ -294,6 +308,8 @@ test.describe('the note at the top of a thread (offline)', () => {
             )
             .toBe(true)
         expect(await ext.evaluate(() => new Promise(r => chrome.storage.local.get(['tab_focus'], v => r(v.tab_focus))))).toEqual({})
+        // your post's banner says it's yours
+        await expect(page.locator('.post .ghostedwatch-word')).toHaveText('your post removed')
         // and, once lined up again, its top is where it was: not centered past the title
         await page.waitForTimeout(1500)
         expect(await top(page, '.post')).toBeGreaterThanOrEqual(0)
@@ -353,12 +369,13 @@ test.describe('the note at the top of a thread (offline)', () => {
         await page.goto(THREAD)
         await expect(page.locator(`#comment-${A} .ghostedwatch-recovered`)).toHaveCount(1)
         await expect.poll(async () => (await readNote(page))?.value.jumps.length).toBe(3)
-        // the note's text, a time, a line's words and its name; the restored text and its label
+        // the note's text, a time, a line's words, the extension's name and "You"; the restored
+        // text and its label
         const colors = async () => [
             (
                 await inNote(page, function () {
                     const color = s => getComputedStyle(this.querySelector(s)).color
-                    return [color('.note'), color('.when'), color('.jump .words'), color('.from a')]
+                    return [color('.note'), color('.when'), color('.jump .words'), color('.from a'), color('.name.you')]
                 })
             )?.value,
             await page.evaluate(id => {
@@ -367,7 +384,7 @@ test.describe('the note at the top of a thread (offline)', () => {
             }, A),
         ]
         expect(await colors()).toEqual([
-            ['rgba(255, 255, 255, 0.87)', 'rgba(255, 255, 255, 0.6)', 'rgb(108, 182, 255)', 'rgb(255, 122, 69)'],
+            ['rgba(255, 255, 255, 0.87)', 'rgba(255, 255, 255, 0.6)', 'rgb(108, 182, 255)', 'rgb(255, 122, 69)', 'rgb(255, 122, 69)'],
             ['rgba(255, 255, 255, 0.87)', 'rgb(255, 122, 69)'],
         ])
         // Switched back to light, as the site's menu does: the theme changes as the menu closes
@@ -378,7 +395,7 @@ test.describe('the note at the top of a thread (offline)', () => {
         await expect
             .poll(colors)
             .toEqual([
-                ['rgb(26, 26, 27)', 'rgb(107, 111, 115)', 'rgb(0, 121, 211)', 'rgb(217, 58, 0)'],
+                ['rgb(26, 26, 27)', 'rgb(107, 111, 115)', 'rgb(0, 121, 211)', 'rgb(217, 58, 0)', 'rgb(196, 52, 0)'],
                 ['rgb(26, 26, 27)', 'rgb(217, 58, 0)'],
             ])
     })

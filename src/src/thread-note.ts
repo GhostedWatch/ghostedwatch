@@ -57,7 +57,8 @@ export interface NoteEntry {
     at: number // when GhostedWatch saw the removal; 0 when it can't say
 }
 
-// This thread's removals: the post first, then the newest removal first. A comment with
+// This thread's removals: the post first, then yours, then the newest removal first, so
+// your own stand out (the user, 12-17). A comment with
 // both a record and a copy is listed once, from its record, as Watch's restored text
 // stands in for the copy (archive-page.ts watchShows). The copy still fills in what the
 // record can't say: words a blank record lacks, and that its author has deleted it since.
@@ -105,7 +106,12 @@ export function noteEntries(records: RemovedLite[], copies: CopyShown[], post: n
             at: 0,
         })
     }
-    return [...byId.values()].sort((a, b) => Number(b.type === 'post') - Number(a.type === 'post') || b.at - a.at)
+    return [...byId.values()].sort(
+        (a, b) =>
+            Number(b.type === 'post') - Number(a.type === 'post') ||
+            Number(b.kind === 'own') - Number(a.kind === 'own') ||
+            b.at - a.at,
+    )
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -243,6 +249,8 @@ p { margin: 0; }
 .jump:hover .words { text-decoration: underline; }
 .jump:focus-visible { outline: 2px solid #0079d3; outline-offset: 2px; border-radius: 3px; }
 .name { font-weight: 600; }
+/* "You" and "Your post": GhostedWatch's red, a shade darker to read at this size */
+.name.you { color: #c43400; font-weight: 700; }
 .pill {
     display: inline-block;
     margin: 0 2px;
@@ -269,6 +277,7 @@ p { margin: 0; }
 :host([${DARK_ATTR}]) .off a { color: #6cb6ff; }
 :host([${DARK_ATTR}]) .jump:focus-visible { outline-color: #6cb6ff; }
 :host([${DARK_ATTR}]) .when { color: rgba(255, 255, 255, 0.6); }
+:host([${DARK_ATTR}]) .name.you { color: #ff7a45; }
 :host([${DARK_ATTR}]) .pill.hidden { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35); }
 `
 // The flash on what a line or an alert scrolled to, in the page: a tint, as a removed
@@ -321,7 +330,7 @@ function head(e: NoteEntry): Array<Node | string> {
     // what the site shows others in its place, only where the site named a source (one
     // missing from the thread, seen hidden, came with none)
     pill.title = e.source ? removalSourceTooltip(e.source, e.type, e.deleted) : 'The site didn’t say who removed it.'
-    const parts: Array<Node | string> = [el('span', 'name', name), ' ', pill]
+    const parts: Array<Node | string> = [el('span', e.kind === 'own' ? 'name you' : 'name', name), ' ', pill]
     if (e.hidden) {
         const hidden = el('span', 'pill hidden', 'hidden from others')
         hidden.title = 'Other users cannot see this at all.'

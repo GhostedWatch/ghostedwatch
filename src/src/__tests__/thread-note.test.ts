@@ -65,7 +65,7 @@ const entry = (kind: NoteEntry['kind'], type: NoteEntry['type'] = 'comment'): No
 })
 
 describe('the note’s entries', () => {
-    it('lists this thread’s removals, the post first, then the newest removal first', () => {
+    it('lists this thread’s removals, the post first, then yours, then the newest removal first', () => {
         const entries = noteEntries(
             [
                 rec(11, { observed_utc: 3000 }),
@@ -82,14 +82,14 @@ describe('the note’s entries', () => {
         )
         expect(entries.map(e => [e.id, e.type, e.kind])).toEqual([
             [POST, 'post', 'watched'],
-            [12, 'comment', 'watched'],
             [13, 'comment', 'own'],
+            [12, 'comment', 'watched'],
             [11, 'comment', 'watched'],
             [31, 'comment', 'read'],
         ])
         expect(entries[0]).toMatchObject({ words: 'The title', author: `author${POST}` })
-        expect(entries[1]).toMatchObject({ hidden: true, words: 'words of 12', author: 'author12', at: 5000, postUuid: P })
-        expect(entries[2]).toMatchObject({ author: '', source: 'communityFilter' })
+        expect(entries[1]).toMatchObject({ author: '', source: 'communityFilter' })
+        expect(entries[2]).toMatchObject({ hidden: true, words: 'words of 12', author: 'author12', at: 5000, postUuid: P })
         expect(entries[3]).toMatchObject({ author: 'author11', words: 'words of 11', source: 'moderator' })
         expect(entries[4]).toEqual({
             id: 31,
@@ -121,6 +121,27 @@ describe('the note’s entries', () => {
         expect(entries.map(e => [e.id, e.at])).toEqual([
             [12, 1000],
             [11, 0],
+        ])
+    })
+
+    it('lists yours before the others whatever their times, the newest of yours first', () => {
+        const entries = noteEntries(
+            [
+                rec(11, { observed_utc: 9000 }),
+                rec(12, { source: 'own', observed_utc: 1000 }),
+                // found by the history scan: no time, so last of yours
+                rec(13, { source: 'own', observed_utc: 8000, backfill: true }),
+                rec(14, { source: 'own', observed_utc: 2000 }),
+            ],
+            [copy(31)],
+            POST,
+        )
+        expect(entries.map(e => [e.id, e.kind])).toEqual([
+            [14, 'own'],
+            [12, 'own'],
+            [13, 'own'],
+            [11, 'watched'],
+            [31, 'read'],
         ])
     })
 
