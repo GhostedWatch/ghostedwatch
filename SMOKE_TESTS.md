@@ -11,6 +11,55 @@ Temporary Add-on in `about:debugging`, picking `dist-firefox-dev/manifest.json`.
 A store install and a dev build are separate extensions with the same name and
 icon, so turn the store one off while testing.
 
+## The note at the top of a thread (0.0.10)
+
+A thread with removals GhostedWatch knows of (your own, ones you watch, and
+comments you have a private copy of) gets a note right before its first comment,
+and a click on an alert about them opens the page scrolled there. To have some to
+look at, watch a few busy threads under an hour old with **Watch post + all
+comments**: bans usually take some of their comments down within a few hours, and
+each removal alerts. Your own show only if GhostedWatch has recorded a removal of
+yours (the popup lists them).
+
+### The note
+
+1. Open a thread with removals. Right before its first comment, below the comment
+   box, a box reads "GhostedWatch note", then "Removed in this thread:" and what
+   it holds, like "your comment, 3 comments you watch".
+2. Each line has the author, a red pill naming who removed it (hovering it shows
+   the site's own wording), how long ago, and the first words in blue. Yours come
+   first, as "You" in red. Clicking a line scrolls to that comment, which flashes.
+3. Open one comment's own page (its **permalink**). The others are listed under
+   "Elsewhere in the thread:" with their words and a **View comment** link to
+   each one's page.
+4. Sort the thread another way and load more comments. The note stays before the
+   first comment, once, and the page doesn't jump.
+5. The removed comments on the page have the red outline, and their banner reads
+   "GhostedWatch", then "REMOVED" on one you watch or "YOUR COMMENT REMOVED" on
+   your own ("YOUR POST REMOVED" on a post of yours), then who removed it.
+6. The same on scored.co.
+
+### Alerts
+
+7. Click an alert about several comments in one thread. The thread opens with the
+   note at the top of the window.
+8. An alert about one comment opens that comment's page, scrolled to it. One about
+   a post opens with the post's top in view. One about removals in different
+   threads opens the history page, as before.
+9. Click an alert and scroll or click before the thread finishes loading. The page
+   stays where you put it.
+10. A thread opened any other way (address bar, a link, a reload) doesn't scroll by
+    itself, and neither does a page opened by an alert that something was approved
+    again.
+
+### Dark Mode
+
+11. Logged in, turn on the site's Dark Mode. The note, the private copies and the
+    restored words under a removal notice read light on dark. Turn it off while on
+    the thread: they switch back without a reload.
+
+Run 1 to 11 in Firefox too.
+
 ## Personal archive (0.0.8)
 
 Copies are kept only of comments live when a thread page loads, and a copy shows
