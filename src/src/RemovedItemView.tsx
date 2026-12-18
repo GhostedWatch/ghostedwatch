@@ -83,7 +83,7 @@ export function RemovedItemView({
                 <div className="hcard-foot">
                     {rec.removal_source ? (
                         <span>
-                            removed by{' '}
+                            removed:{' '}
                             <Tooltip text={removalSourceTooltip(rec.removal_source, rec.type)}>
                                 <span className="src">{removalSourceLabel(rec.removal_source)}</span>
                             </Tooltip>

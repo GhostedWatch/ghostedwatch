@@ -34,7 +34,9 @@ const SOURCES = new Map<string, SourceEntry>([
     ...withPending('spamFilter', { label: 'spam filter', site: 'removed by spam filter' }),
     ...withPending('communityFilter', { label: 'community filter', site: 'removed by community filter' }),
     ...withPending('contentPolicy', { label: 'content policy', site: 'removed for violating our Content Policy' }),
-    ...withPending('nuke', { label: 'nuke', site: 'removed upon the user being banned' }),
+    // in the words of the thread note and kept copies ("Removed: author banned"), not
+    // the key the site's data uses (the user, 12-18)
+    ...withPending('nuke', { label: 'author banned', site: 'removed upon the user being banned' }),
     ...withPending('moderator', { label: 'moderator', site: 'removed by community moderators' }),
     // the site shows its automatic risk filter to others as a moderator removal
     ...withPending('riskFilter', {
