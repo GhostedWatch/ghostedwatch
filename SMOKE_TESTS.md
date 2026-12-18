@@ -27,8 +27,10 @@ yours (the popup lists them).
    box, a box reads "GhostedWatch note", then "Removed in this thread:" and what
    it holds, like "your comment, 3 comments you watch".
 2. Each line has the author, a red pill naming who removed it (hovering it shows
-   the site's own wording), how long ago, and the first words in blue. Yours come
-   first, as "You" in red. Clicking a line scrolls to that comment, which flashes.
+   the site's own wording), how long ago, and the first words in blue. A line for
+   a private copy shows no time, as GhostedWatch doesn't know when it was removed.
+   Yours come first, as "You" in red. Clicking a line scrolls to that comment,
+   which flashes.
 3. Open one comment's own page (its **permalink**). The others are listed under
    "Elsewhere in the thread:" with their words and a **View comment** link to
    each one's page.
@@ -36,7 +38,9 @@ yours (the popup lists them).
    first comment, once, and the page doesn't jump.
 5. The removed comments on the page have the red outline, and their banner reads
    "GhostedWatch", then "REMOVED" on one you watch or "YOUR COMMENT REMOVED" on
-   your own ("YOUR POST REMOVED" on a post of yours), then who removed it.
+   your own ("YOUR POST REMOVED" on a post of yours), then who removed it. A ban
+   reads "author banned", as in the note, and History says "removed: author
+   banned".
 6. The same on scored.co.
 
 ### Alerts
