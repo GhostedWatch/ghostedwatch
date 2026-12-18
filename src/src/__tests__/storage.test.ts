@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { trimOwnItems, MAX_OWN, isFreshOwnReport, OWN_REPORT_WINDOW_MS, type OwnItem } from '../storage'
+import { trimOwnItems, MAX_OWN, isFreshOwnReport, OWN_REPORT_WINDOW_MS, isOwnRecord, type OwnItem } from '../storage'
 import { permalink } from '../common'
 
 const tracked = (id: number, created: number): OwnItem => ({
@@ -17,6 +17,27 @@ const tracked = (id: number, created: number): OwnItem => ({
     removal_count: 0,
     visible_count: 0,
     recorded: false,
+})
+
+describe('isOwnRecord', () => {
+    it('takes your own check’s records as yours, and a watch’s find by your account too, case aside', () => {
+        expect(isOwnRecord({}, undefined)).toBe(true)
+        expect(isOwnRecord({ source: 'own' }, null)).toBe(true)
+        expect(isOwnRecord({ source: 'other', author: 'Me_Myself' }, 'me_myself')).toBe(true)
+        expect(isOwnRecord({ source: 'other', author: 'me_myself' }, 'Me_Myself')).toBe(true)
+    })
+
+    it('keeps a watched one watched: by someone else, by no one known, or while signed out', () => {
+        expect(isOwnRecord({ source: 'other', author: 'alice' }, 'me_myself')).toBe(false)
+        expect(isOwnRecord({ source: 'other', author: 'me_myself2' }, 'me_myself')).toBe(false)
+        expect(isOwnRecord({ source: 'other', author: '' }, 'me_myself')).toBe(false)
+        expect(isOwnRecord({ source: 'other' }, 'me_myself')).toBe(false)
+        expect(isOwnRecord({ source: 'other', author: 'me_myself' }, undefined)).toBe(false)
+        expect(isOwnRecord({ source: 'other', author: 'me_myself' }, null)).toBe(false)
+        // neither an account nor an author isn't a match
+        expect(isOwnRecord({ source: 'other' }, undefined)).toBe(false)
+        expect(isOwnRecord({ source: 'other', author: '' }, '')).toBe(false)
+    })
 })
 
 describe('trimOwnItems', () => {

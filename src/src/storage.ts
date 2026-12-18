@@ -68,6 +68,14 @@ export interface RemovedRecord {
     backfill?: boolean
 }
 
+// Is a removal the user's own? Their own check records theirs. A watch can find one too:
+// watching a whole thread takes in their comments there, and a removal the watch sees
+// first is saved as watched, with their name as its author. That one is matched to the
+// signed-in account, case aside, as the personal archive matches its copies (the user,
+// 12-17). Signed out, it can't be told, and stays a watched one.
+export const isOwnRecord = (r: Pick<RemovedRecord, 'source' | 'author'>, user: string | null | undefined): boolean =>
+    r.source !== 'other' || (!!user && !!r.author && r.author.toLowerCase() === user.toLowerCase())
+
 // A post or comment authored by SOMEONE ELSE that the user chose to watch for removal.
 // Unlike OwnItem (your own content, detected via the authenticated profile feed), these
 // are detected from the public post thread — for a watched post, post.json returns the

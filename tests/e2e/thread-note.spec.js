@@ -4,9 +4,9 @@
 // the removals GhostedWatch recorded for it: the ones on the page as lines that scroll
 // to them, the others with their words. A click on an alert opens the thread, or the
 // one item's page, and the page scrolls to the note, or to that item. Your own come
-// first in the note, as "You" in red, and their banners on the page say they're yours.
-// A page opened any other way, by a re-approval's alert, or where the reader moves
-// first, stays put.
+// first in the note, as "You" in red, and their banners on the page say they're yours,
+// a watch's find of one included, by the signed-in account's name. A page opened any
+// other way, by a re-approval's alert, or where the reader moves first, stays put.
 // In the site's Dark Mode (its app root's class, light text on dark), the note and
 // the restored text under a removal notice read light on dark, and follow the switch.
 import { test, expect } from './fixtures.js'
@@ -263,6 +263,53 @@ test.describe('the note at the top of a thread (offline)', () => {
                 }),
         )
         expect(churn).toBe(0)
+    })
+
+    test('a watch’s find of your own comment shows as yours, by the signed-in account', async ({ context, extensionId }) => {
+        // watching the whole thread takes in your comments too: a removal the watch sees
+        // before your own check does is saved as watched, with your name (case aside)
+        const now = Date.now()
+        const ext = await setUp(context, extensionId, {
+            auth: { user: 'Me', origin: 'https://patriots.win', apiKey: 'k', apiSecret: 's' },
+            removed: {
+                [A]: rec(A, { author: 'alice', text: 'what alice said', observed_utc: now - 20 * MIN }),
+                [O]: rec(O, { author: 'me', text: 'my own words, still shown to me', observed_utc: now - 30 * MIN }),
+                [B]: rec(B, { author: 'bob', text: 'what bob said', observed_utc: now - 10 * MIN }),
+            },
+        })
+        const page = await context.newPage()
+        await page.goto(THREAD)
+        const words = () =>
+            page.evaluate(ids => ids.map(id => document.querySelector(`#comment-${id} .ghostedwatch-word`)?.textContent), [O, A, B])
+        await expect.poll(async () => (await readNote(page))?.value.jumps.length).toBe(3)
+        let note = (await readNote(page)).value
+        expect(note.status).toBe('Removed in this thread: your comment, 2 comments you watch')
+        expect(note.jumps).toEqual([
+            'You Removed by moderators 30m ago “my own words, still shown to me”',
+            'bob Removed by moderators 10m ago “what bob said”',
+            'alice Removed by moderators 20m ago “what alice said”',
+        ])
+        expect(note.you.map(([name]) => name)).toEqual(['You'])
+        await expect.poll(words).toEqual(['your comment removed', 'removed', 'removed'])
+
+        // signed out, it can't be told: a watched comment, by the name it was saved with
+        await ext.evaluate(() => new Promise(r => chrome.storage.local.remove('auth', () => r(1))))
+        await page.reload()
+        // once the comments are drawn again
+        await expect
+            .poll(async () => {
+                const n = (await readNote(page))?.value
+                return n && [n.status, n.jumps.length]
+            })
+            .toEqual(['Removed in this thread: 3 comments you watch', 3])
+        note = (await readNote(page)).value
+        expect(note.jumps).toEqual([
+            'bob Removed by moderators 10m ago “what bob said”',
+            'alice Removed by moderators 20m ago “what alice said”',
+            'me Removed by moderators 30m ago “my own words, still shown to me”',
+        ])
+        expect(note.you).toEqual([])
+        await expect.poll(words).toEqual(['removed', 'removed', 'removed'])
     })
 
     test('an alert about several of the thread’s comments opens the thread at the note', async ({ context, extensionId }) => {

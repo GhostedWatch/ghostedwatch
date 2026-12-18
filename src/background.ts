@@ -28,6 +28,7 @@ import {
     getAuth,
     getUnseenCount,
     getRemoved,
+    isOwnRecord,
     markAllRemovedSeen,
     setNotifTargets,
     getNotifTargets,
@@ -474,27 +475,31 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
             })
             return true
         case 'list-removed':
-            getRemoved().then(map =>
+            // the signed-in account tells which watched removals are the user's own
+            Promise.all([getRemoved(), getAuth().catch(() => null)]).then(([map, auth]) =>
                 sendResponse({
                     // an item its author deleted isn't marked removed on the page
                     removed: Object.values(map)
                         .filter(r => !r.reapproved_utc && r.status !== 'deleted')
-                        .map(r => ({
-                            id: r.id,
-                            uuid: r.uuid,
-                            type: r.type,
-                            community: r.community,
-                            removal_source: r.removal_source,
-                            hidden: r.hidden,
-                            text: r.text,
-                            title: r.title,
-                            // for the note at the top of a thread (thread-note.ts)
-                            post_uuid: r.post_uuid,
-                            source: r.source === 'other' ? 'other' : 'own',
-                            author: r.source === 'other' ? r.author || '' : '',
-                            observed_utc: r.observed_utc,
-                            backfill: r.backfill === true,
-                        })),
+                        .map(r => {
+                            const own = isOwnRecord(r, auth?.user)
+                            return {
+                                id: r.id,
+                                uuid: r.uuid,
+                                type: r.type,
+                                community: r.community,
+                                removal_source: r.removal_source,
+                                hidden: r.hidden,
+                                text: r.text,
+                                title: r.title,
+                                // for the note at the top of a thread (thread-note.ts)
+                                post_uuid: r.post_uuid,
+                                source: own ? 'own' : 'other',
+                                author: own ? '' : r.author || '',
+                                observed_utc: r.observed_utc,
+                                backfill: r.backfill === true,
+                            }
+                        }),
                 }),
             )
             return true
