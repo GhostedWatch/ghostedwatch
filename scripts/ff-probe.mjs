@@ -130,8 +130,12 @@ fs.writeFileSync(path.join(profile, 'user.js'), [
     'user_pref("extensions.webextensions.keepStorageOnUninstall", false);',
 ].join('\n'))
 
+// The probe reads the browser's own (chrome) context, to check it's the Firefox it
+// started and to find the add-on's address. The flag allowed that through Firefox
+// 158; Firefox 162 allows it only with the environment variable set (12-17)
 const ff = spawn(FIREFOX, ['-marionette', '-headless', '-remote-allow-system-access', '-profile', profile, '-no-remote', '-new-instance'], {
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
 })
 const ffLogs = []
 const grab = d => {
