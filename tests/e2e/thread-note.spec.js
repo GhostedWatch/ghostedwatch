@@ -164,10 +164,13 @@ const readNote = page =>
         }
     })
 const top = (page, selector) => page.evaluate(s => document.querySelector(s)?.getBoundingClientRect().top ?? null, selector)
+// Wholly in the window, give or take a pixel: where lines aren't whole pixels tall
+// (Linux's fonts), the page's last comment, scrolled to as far as the page goes, ends
+// a fraction of one past the window's bottom
 const inView = (page, selector) =>
     page.evaluate(s => {
         const r = document.querySelector(s)?.getBoundingClientRect()
-        return !!r && r.top >= 0 && r.bottom <= innerHeight
+        return !!r && r.top >= -1 && r.bottom <= innerHeight + 1
     }, selector)
 // The page an extension call opened, by its address
 async function opened(context, url) {
