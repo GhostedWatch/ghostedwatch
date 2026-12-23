@@ -176,15 +176,20 @@ https://github.com/fregante/chrome-webstore-upload/blob/main/How%20to%20generate
 AMO keys — https://addons.mozilla.org/developers/addon/api/key/.
 
 ```bash
-yarn publish:all           # checks → preflight → Chrome (waits for you) → Firefox
+yarn publish:all           # checks (its logins too) → preflight → Chrome → Firefox
                            #   (only waits on AMO); a rerun publishes only to the
                            #   stores still missing this version
-yarn publish:chrome        # CWS: fresh prod build → upload zip → pauses while you
-                           #   paste the description (the CWS API can't update listing
-                           #   text; it's copied to your clipboard + the dashboard
-                           #   opens) → publish. Expired refresh token? It offers
-                           #   `yarn refresh:chrome` (localhost OAuth flow that
-                           #   rewrites .env) and retries.
+yarn publish:dry           # rehearse that: all of it but the uploads and what
+                           #   follows them. It says where a publish would stop.
+yarn publish:login         # sign in, once, to the Chrome that fills in the dashboard
+yarn publish:forms         # compare the dashboard's description with the file
+                           #   (--save fills it in)
+yarn publish:chrome        # CWS: fresh prod build → upload zip → puts the
+                           #   description in the dashboard (the CWS API can't) with
+                           #   the Chrome `publish:login` signs in, or waits while
+                           #   you paste it → publish. Expired refresh token? It
+                           #   offers `yarn refresh:chrome` (localhost OAuth flow
+                           #   that rewrites .env) before it builds.
 yarn publish:firefox       # AMO: fresh prod build → source.zip (git archive of the
                            #   built commit) → web-ext sign (listed; returns once AMO
                            #   has the version, without waiting for approval) →
