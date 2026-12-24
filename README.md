@@ -178,29 +178,40 @@ AMO keys — https://addons.mozilla.org/developers/addon/api/key/.
 ```bash
 yarn publish:all           # checks (its logins too) → preflight → Chrome → Firefox
                            #   (only waits on AMO); a rerun publishes only to the
-                           #   stores still missing this version
+                           #   stores still missing this version. If Chrome is
+                           #   still reviewing an older one, it asks whether to
+                           #   cancel that review, or leaves Chrome out
+                           #   (--cancel-review cancels it without asking)
 yarn publish:dry           # rehearse that: all of it but the uploads and what
                            #   follows them. It says where a publish would stop.
 yarn publish:login         # sign in, once, to the Chrome that fills in the dashboard
-yarn publish:forms         # compare the dashboard's description with the file
-                           #   (--save fills it in)
+yarn publish:forms         # compare the dashboard's description and icon with the
+                           #   files (--save puts them in)
 yarn publish:chrome        # CWS: fresh prod build → upload zip → puts the
-                           #   description in the dashboard (the CWS API can't) with
-                           #   the Chrome `publish:login` signs in, or waits while
-                           #   you paste it → publish. Expired refresh token? It
+                           #   description and the icon in the dashboard (the CWS
+                           #   API can't) with the Chrome `publish:login` signs in,
+                           #   or waits while you do → publish. Expired refresh token? It
                            #   offers `yarn refresh:chrome` (localhost OAuth flow
                            #   that rewrites .env) before it builds.
 yarn publish:firefox       # AMO: fresh prod build → source.zip (git archive of the
                            #   built commit) → web-ext sign (listed; returns once AMO
                            #   has the version, without waiting for approval) →
-                           #   updates the store description through the AMO API.
-yarn publish:firefox:text  # only push STORE_DESCRIPTION.txt to the AMO listing
+                           #   updates the store description and icon through the
+                           #   AMO API.
+yarn publish:firefox:text  # only push STORE_DESCRIPTION.txt and the icon to the
+                           #   AMO listing
 yarn publish:release       # the version's GitHub release, once every store has
                            #   it, pushing its commit first when GitHub lacks it
                            #   (publish:all runs it last; --dry-run shows it
                            #   without making it)
 yarn publish:log           # what went to which store, when, and what failed
 ```
+
+The stores keep the pictures on the extension's page apart from its packages, so
+`shared.json` names the files for them (`listingPictures`: only the icon now). To
+have a publish put in screenshots or promo tiles too, add them to the repo and name
+them there: `smallTile` (440×280), `largeTile` (1400×560), and `screenshots`, a list
+(1280×800 or 640×400), all PNG.
 
 The GitHub release, which [INSTALL.md](INSTALL.md) points to, holds the
 `chrome.zip` the Chrome Web Store took (kept in `release-files/`, gitignored)
