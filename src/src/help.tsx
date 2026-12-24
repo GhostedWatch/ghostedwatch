@@ -2,7 +2,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { APP_NAME } from './constants'
 import { EyeMark } from './Ghost'
-import { reportProblem } from './report'
+import { FEEDBACK_URL, reportProblem } from './report'
 
 const SITE = 'https://ghostedwatch.com/'
 
@@ -186,7 +186,7 @@ function Help() {
                     </a>
                     <span className="help-foot-sep">·</span>
                     <a
-                        href={`${SITE}feedback.html`}
+                        href={FEEDBACK_URL}
                         onClick={e => {
                             e.preventDefault()
                             reportProblem()

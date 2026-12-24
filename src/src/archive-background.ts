@@ -4,8 +4,9 @@
 // ones under the thread it shows, and of the ones their authors deleted, whose copies
 // go unless they showed as removed first, and drop the copies of comments an edit
 // emptied. The extension's own pages read the usage line, change the switch
-// and the days, and clear. Nothing else can reach it: the extension has no
-// externally_connectable. Ported from Reveddit Real-Time's archive-background.ts.
+// and the days, and clear. Nothing else can reach it: the one page outside that may
+// send a message (externally_connectable), the report form's, gets a report's details
+// and nothing more. Ported from Reveddit Real-Time's archive-background.ts.
 // Version 1 makes no requests, so there are no checks here
 // (ghostedwatch-archive-plan/ARCHIVE-PLAN.md).
 import api from './api'

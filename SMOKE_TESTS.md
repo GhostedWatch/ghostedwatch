@@ -155,3 +155,7 @@ them again a few hours later.
     community named.
 19. A day after turning it on, the log has a line like "personal archive: saving
     worked, copies shown: 1 to 9".
+20. Firefox only, as `tests/e2e/report.spec.js` checks this in Chromium: press
+    **Report a problem** right after installing, when the log is short, and again
+    when it's long. The form shows the log both times. Then search the browser's
+    history for ghostedwatch.com: no address in it has `#r=`.

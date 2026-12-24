@@ -49,8 +49,19 @@ describe('the personal archive’s rules', () => {
         const body = handler.slice(start, handler.indexOf('\n}\n', start))
         expect(body.indexOf('senderOf(rawSender)')).toBeGreaterThan(-1)
         expect(body.indexOf('senderOf(rawSender)')).toBeLessThan(body.indexOf('action ==='))
-        // Nothing outside the extension can reach it
-        expect(read('manifest.json')).not.toContain('externally_connectable')
+    })
+
+    it('can’t be asked for from outside, where only the report form’s page can ask at all, and only for the report', () => {
+        // Not an extension either: with matches and no ids, none can connect
+        expect(JSON.parse(read('manifest.json')).externally_connectable).toEqual({
+            matches: ['https://ghostedwatch.com/feedback'],
+        })
+        const listeners = sources('.').flatMap(file => code(file).split(/on(?:Message|Connect)External\b/).slice(1))
+        expect(listeners).toHaveLength(1)
+        const [listener] = listeners[0].split('\n    })\n')
+        expect(listener).toMatch(/^\.addListener\(\(message, _sender, sendResponse\) => \{\s+if \(message\?\.action !== 'report-details'\) return false\s/)
+        expect(listener).toContain('takeReport()')
+        expect(listener).not.toMatch(/archive|switch|case/i)
     })
 
     it('renders copies as text, never as HTML', () => {
