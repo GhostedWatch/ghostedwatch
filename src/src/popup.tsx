@@ -15,7 +15,7 @@ import { winDomainOf, HOME_COMMUNITY } from './constants'
 import api from './api'
 import { prettyAgo } from './time'
 import { EyeMark } from './Ghost'
-import { reportProblem } from './report'
+import { reportFromPopup } from './report'
 import { ARCHIVE_INVITE_TEXT, ARCHIVE_SET } from './archive-messages'
 
 // Parse the active .win tab's URL into a watchable user or community feed, if any.
@@ -300,7 +300,7 @@ function Popup() {
                 ))}
             </div>
             <div className="gw-foot">
-                <button className="gw-report" onClick={() => reportProblem().then(() => window.close())}>
+                <button className="gw-report" onClick={() => reportFromPopup().then(() => window.close())}>
                     Report a problem
                 </button>
             </div>

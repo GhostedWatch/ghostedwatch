@@ -22,11 +22,12 @@ const area = (bag: Bag) => ({
 })
 // The tabs opened, by address. Chrome's and Firefox's APIs are separate objects, as in the
 // browsers, each with its own permissions.request, so a test sees which one was asked.
+// Firefox's permissions.contains only looks for a yes.
 const tabs: string[] = []
 const session = area(store.session)
 // a copy loaded from a folder, unless a test makes it the store's
 const FOLDER_ID = 'abcdefghijklmnopabcdefghijklmnop'
-const runtime = { id: FOLDER_ID, getManifest: () => ({ version: '0.0.6' }) }
+const runtime = { id: FOLDER_ID, getManifest: () => ({ version: '0.0.6' }), getURL: (page: string) => `moz-extension://ghost/${page}` }
 const shared = {
     storage: { local: area(store.local), sync: area(store.sync), session },
     runtime,
@@ -34,12 +35,13 @@ const shared = {
 }
 const chromeAsks = vi.fn()
 const firefoxAsks = vi.fn()
+const firefoxLooks = vi.fn()
 ;(globalThis as any).chrome = { ...shared, permissions: { request: chromeAsks } }
 // Firefox's storage.session came in 115, and nothing on Firefox may need it
 ;(globalThis as any).browser = {
     ...shared,
     storage: { local: shared.storage.local, sync: shared.storage.sync },
-    permissions: { request: firefoxAsks },
+    permissions: { request: firefoxAsks, contains: firefoxLooks },
 }
 // Node has a navigator of its own, which can't be assigned to. Defined, not
 // stubbed, so the vi.unstubAllGlobals() after each test leaves it.
@@ -56,6 +58,7 @@ import {
     reportUrl,
     buildReportDetails,
     openReport,
+    reportFromPopup,
     reportProblem,
     takeReport,
     FEEDBACK_URL,
@@ -78,6 +81,7 @@ beforeEach(() => {
     tabs.length = 0
     chromeAsks.mockReset()
     firefoxAsks.mockReset()
+    firefoxLooks.mockReset()
 })
 afterEach(() => {
     vi.unstubAllGlobals() // back to the Chrome build vitest.config.ts defines
@@ -204,10 +208,12 @@ describe('Report a problem', () => {
     })
 
     it('never asks on Chrome and Edge, where the details always come along', async () => {
-        await reportProblem()
-        expect(chromeAsks).not.toHaveBeenCalled()
-        expect(firefoxAsks).not.toHaveBeenCalled()
-        expect((await takeReport())?.l).toBe(LINE)
+        for (const report of [reportProblem, reportFromPopup]) {
+            await report()
+            expect(chromeAsks).not.toHaveBeenCalled()
+            expect(firefoxAsks).not.toHaveBeenCalled()
+            expect((await takeReport())?.l).toBe(LINE)
+        }
     })
 
     describe('on Firefox', () => {
@@ -249,6 +255,57 @@ describe('Report a problem', () => {
             firefoxAsks.mockRejectedValue(new Error('permissions.request may only be called from a user input handler'))
             await reportProblem()
             expect(tabs).toEqual([FEEDBACK_URL])
+        })
+
+        it('asks once, however often it’s clicked while the question is open', async () => {
+            let answer = (_yes: boolean) => {}
+            firefoxAsks.mockReturnValue(new Promise(r => (answer = r)))
+            const clicks = [reportProblem(), reportProblem()]
+            answer(true)
+            await Promise.all(clicks)
+            expect(firefoxAsks).toHaveBeenCalledTimes(1)
+            withDetails()
+        })
+
+        // Answering the question can close the popup, and what was to happen next goes with it
+        describe('from the popup, which never asks', () => {
+            const HELP = 'moz-extension://ghost/src/help.html#report'
+            afterEach(() => expect(firefoxAsks).not.toHaveBeenCalled())
+
+            it('opens the form with the details when Firefox has a yes already', async () => {
+                firefoxLooks.mockResolvedValue(true)
+                await reportFromPopup()
+                expect(firefoxLooks).toHaveBeenCalledWith({ data_collection: ['technicalAndInteraction'] })
+                withDetails()
+            })
+
+            it('opens the Help page, whose button asks, when it hasn’t, and one after a double click', async () => {
+                firefoxLooks.mockResolvedValue(false)
+                await Promise.all([reportFromPopup(), reportFromPopup()])
+                expect(tabs).toEqual([HELP])
+            })
+
+            it('opens the Help page when looking fails', async () => {
+                firefoxLooks.mockRejectedValue(new Error('An unexpected error occurred'))
+                await reportFromPopup()
+                expect(tabs).toEqual([HELP])
+            })
+
+            it('opens the form with the details on a Firefox from before the setting', async () => {
+                firefoxLooks.mockImplementation(() => {
+                    throw new Error('Type error for parameter permissions (Unexpected property "data_collection") for permissions.contains.')
+                })
+                await reportFromPopup()
+                withDetails()
+            })
+
+            it('is what the popup’s button does, and the Help page’s ask', () => {
+                const source = (file: string) => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8')
+                expect(source('popup.tsx')).toContain('onClick={() => reportFromPopup()')
+                expect(source('popup.tsx')).not.toMatch(/reportProblem|openReport|permissions/)
+                expect(source('help.tsx')).toContain('onClick={() => reportProblem()}>Open the report form<')
+                expect(source('help.tsx')).not.toMatch(/reportFromPopup|openReport|permissions\./)
+            })
         })
     })
 })

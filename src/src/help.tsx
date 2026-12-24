@@ -55,6 +55,25 @@ const more: React.ReactNode[] = [
     </>,
 ]
 
+// At the top when the popup opens this page for Firefox to ask its question (report.ts)
+function ReportFirst() {
+    return (
+        <div className="help-callout help-report">
+            <div className="help-callout-bar" />
+            <div>
+                <h2 className="help-h2">Report a problem</h2>
+                <p>
+                    Firefox asks one question first: whether {APP_NAME} may share “technical and interaction data”.
+                    That's its version, status and log, plus your browser and system, which help find the problem. Choose
+                    Allow to have them filled in on the form, or Deny to open the form without them. Nothing is sent
+                    until you press Send.
+                </p>
+                <button onClick={() => reportProblem()}>Open the report form</button>
+            </div>
+        </div>
+    )
+}
+
 function Help() {
     return (
         <div>
@@ -70,6 +89,7 @@ function Help() {
             </div>
 
             <div className="help-body">
+                {location.hash === '#report' && <ReportFirst />}
                 <h1 className="help-h1">Know the moment your posts go quiet.</h1>
                 <p className="help-lead">
                     {APP_NAME} tells you when content on the <strong>.win communities</strong> (patriots.win, scored.co,

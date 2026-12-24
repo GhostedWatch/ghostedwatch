@@ -58,6 +58,8 @@ async function formPage(context, worker) {
 for (const [where, page, label] of [
     ['the popup', 'popup.html', 'Report a problem'],
     ['the Help page', 'help.html', 'Report a problem or send feedback'],
+    // where Firefox's popup goes when Firefox has a question first (reportFromPopup)
+    ['the top of the Help page', 'help.html#report', 'Open the report form'],
 ]) {
     test(`${where}'s report link fills in the form, without the account, and leaves only the form's address in the history`, async ({
         context,

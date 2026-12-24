@@ -97,7 +97,11 @@ makes every link longer than that.
 On Firefox these details are Mozilla's "technical and interaction data", declared
 optional in the manifest: on Firefox 140 and later the click asks Firefox for it first
 (`permissions.request`), and a no opens the form without them. Firefox 109 to 139
-have no such setting, so the details go. On the form the person can send the report
+have no such setting, so the details go. Answering that question can close the popup
+before it opens the form, and on Windows the question comes up behind the popup
+([Mozilla's bug 1798454](https://bugzilla.mozilla.org/show_bug.cgi?id=1798454)), so the
+popup never asks. It only looks for a yes (`permissions.contains`), and without one opens
+the Help page at `#report`, whose button asks. On the form the person can send the report
 privately (stored by the site and filed as an issue in a private repo) or post it as
 a public issue here, from `.github/ISSUE_TEMPLATE/problem.yml`, with the item ids
 hidden.

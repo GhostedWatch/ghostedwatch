@@ -167,13 +167,15 @@ async function openForm(withDetails: boolean): Promise<void> {
     await api.tabs.create({ url })
 }
 
-// The form, with the details, or bare when the browser's setting keeps them or they can't be
-// read or left. A click while it opens (a double click) joins the one before: the details are
-// given once, so a second form would come up without them.
+// One at a time: a click while the last one still opens its page (a double click), or while
+// Firefox's question is open, joins it. The details are given once, so a second form would
+// come up without them, and Firefox would ask twice.
 let opening: Promise<void> | undefined
-export function openReport(withDetails = true): Promise<void> {
-    return (opening ??= openForm(withDetails).finally(() => (opening = undefined)))
-}
+const once = (open: () => Promise<void>): Promise<void> => (opening ??= open().finally(() => (opening = undefined)))
+
+// The form, with the details, or bare when the browser's setting keeps them or they can't be
+// read or left
+export const openReport = (withDetails = true): Promise<void> => once(() => openForm(withDetails))
 
 // The details waiting for the form's page, given once: null when there are none, or only
 // some from too long ago.
@@ -183,30 +185,39 @@ export async function takeReport(): Promise<ReportDetails | null> {
     return d && Date.now() - d.t < REPORT_WAIT_MS ? d : null
 }
 
-// Firefox's permissions.request, with the data_collection key that chrome's types lack
-export interface DataCollectionPermissions {
-    request(permissions: { data_collection: string[] }): Promise<boolean>
-}
+// Firefox's permissions, with the data_collection key that chrome's types lack
+type AskOrLook = (permissions: { data_collection: string[] }) => Promise<boolean>
+type DataCollectionPermissions = { request: AskOrLook; contains: AskOrLook }
 
-// Whether Firefox lets a report's details go. Firefox asks people about "technical and
+// Whether the browser lets a report's details go. Firefox asks people about "technical and
 // interaction data" (the manifest's optional data_collection), and the details are that,
-// so they go only with a yes. Once it has a yes, Firefox answers without asking; after a
-// no it asks again on the next click. A Firefox from before that setting (109 to 139)
-// refuses the data_collection key: it has nothing to ask, so the details go, and the form
-// shows all of them and sends nothing until the person does.
-export async function detailsAllowed(permissions: DataCollectionPermissions): Promise<boolean> {
+// so they go only with a yes. `request` asks: once it has a yes, Firefox answers without
+// asking, and after a no it asks again on the next click. `contains` only looks for a yes.
+// A Firefox from before that setting (109 to 139) refuses the data_collection key: it has
+// nothing to ask, so the details go, and the form shows all of them and sends nothing until
+// the person does.
+async function detailsAllowed(how: 'request' | 'contains'): Promise<boolean> {
+    if (__BUILT_FOR__ !== 'firefox') return true
     try {
-        return (await permissions.request({ data_collection: ['technicalAndInteraction'] })) === true
+        const permissions = api.permissions as unknown as DataCollectionPermissions
+        return (await permissions[how]({ data_collection: ['technicalAndInteraction'] })) === true
     } catch (e) {
         return /data_collection/.test(String((e as Error)?.message || e))
     }
 }
 
-// "Report a problem" in the popup and on the Help page. Call it first in the click: Firefox
-// asks only while the click still counts as the person's own action, so the request goes
-// out before anything here waits.
-export async function reportProblem(): Promise<void> {
-    const details =
-        __BUILT_FOR__ === 'firefox' ? await detailsAllowed(api.permissions as unknown as DataCollectionPermissions) : true
-    await openReport(details)
-}
+// "Report a problem" on the Help page, or any other in a tab. Call it first in the click:
+// Firefox asks only while the click still counts as the person's own action, so the request
+// goes out before anything here waits.
+export const reportProblem = (): Promise<void> => once(async () => openForm(await detailsAllowed('request')))
+
+// "Report a problem" in the popup, which never asks: answering Firefox's question can close
+// the popup, and the form that was to open next goes with it. On Windows the question even
+// comes up behind the popup (Mozilla's bug 1798454). So the popup only looks for a yes, and
+// without one opens the Help page at a button that asks, as nothing closes a tab.
+const REPORT_PAGE = 'src/help.html#report'
+export const reportFromPopup = (): Promise<void> =>
+    once(async () => {
+        if (await detailsAllowed('contains')) await openForm(true)
+        else await api.tabs.create({ url: api.runtime.getURL(REPORT_PAGE) })
+    })
