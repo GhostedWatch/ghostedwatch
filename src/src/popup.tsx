@@ -6,7 +6,7 @@ import { DEFAULT_ORIGIN, permalink } from './common'
 import { hostOf, siteName, winDomainOf, HOME_COMMUNITY } from './constants'
 import api from './api'
 import { EyeMark } from './Ghost'
-import { reportProblem } from './report'
+import { reportFromPopup } from './report'
 import { MAX_ROWS, ownStatus, popupRows, rowLabel, rowTime, type OwnStatus } from './status'
 import { useChecked, useNow } from './use-checked'
 
@@ -145,7 +145,7 @@ function Buttons() {
                 ))}
             </div>
             <div className="gw-foot">
-                <button className="gw-report" onClick={() => reportProblem().then(() => window.close())}>
+                <button className="gw-report" onClick={() => reportFromPopup().then(() => window.close())}>
                     Report a problem
                 </button>
             </div>

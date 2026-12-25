@@ -241,7 +241,7 @@ test.describe('popup states', () => {
         await expect(band(page)).toHaveClass(/warn/)
         await expect(page.getByRole('button', { name: 'Options' })).toBeVisible()
         await page.getByRole('button', { name: 'Report a problem' }).click()
-        await tabAt(context, 'https://ghostedwatch.com/feedback.html') // without the details, which can't be read
+        await tabAt(context, 'https://ghostedwatch.com/feedback') // without the details, which can't be read
     })
 
     test('over a person’s page: watch them, and stop', async ({ context, extensionId }) => {

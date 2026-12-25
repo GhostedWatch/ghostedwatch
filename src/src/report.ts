@@ -1,9 +1,16 @@
 // "Report a problem": the feedback form on ghostedwatch.com, opened with the version,
-// a status summary and the diagnostic log (diaglog.ts) filled in. They travel in the
-// link's #fragment, which the browser never sends to the server, so nothing leaves the
+// a status summary and the diagnostic log (diaglog.ts) filled in. Nothing leaves the
 // machine until the person presses Send there. On Firefox they come along only when it
 // allows them (detailsAllowed). The form can also post the report as a public GitHub
 // issue. It can hide the item ids, and always does in a public one.
+//
+// The browser's history keeps the form's address, and Chrome uploads a synced history, so
+// the details stay out of it:
+// - On Chrome and Edge they wait here until the form's page asks for them (takeReport).
+//   The manifest's externally_connectable lets that page ask, and nothing else.
+// - Firefox lets no page ask, so there they're in the link's #fragment, which the browser
+//   never sends to the server. Its history keeps no address over 2,000 characters, and
+//   reportUrl makes every link longer than that.
 //
 // What goes in never names the account: no username, tokens, post text, or the names of
 // the people and communities watched.
@@ -22,9 +29,16 @@ import {
 } from './storage'
 import { prettyAgo } from './time'
 
-export const FEEDBACK_URL = 'https://ghostedwatch.com/feedback.html'
-// The link carries the log, so it's kept to the newest lines that fit: a link of a few
-// tens of KB opens fine in every browser this supports.
+export const FEEDBACK_URL = 'https://ghostedwatch.com/feedback'
+// The extension's id in the Chrome Web Store, which the form's page asks. Any other copy,
+// like one loaded from a folder, has an id of its own, and says which in the form's address.
+export const STORE_ID = 'efdcoockmbaphgmdjpcgdajnanpaiobn'
+// Where the details wait for the form's page, in memory only, and for how long. If it
+// never opens, they shouldn't fill in some later visit.
+const WAITING = 'report_details'
+export const REPORT_WAIT_MS = 5 * 60 * 1000
+// Firefox's link carries the log, so it's kept to the newest lines that fit: a link of a
+// few tens of KB opens fine in every version this supports.
 export const REPORT_LOG_MAX_CHARS = 16000
 
 export interface ReportDetails {
@@ -132,45 +146,78 @@ export async function buildReportDetails(): Promise<ReportDetails> {
     }
 }
 
-// base64url of the details' JSON, as the form's `#r=` reads it
+// Firefox's link: base64url of the details' JSON, as the form's `#r=` reads it. Spaces
+// after the JSON make a short one too long for its history (browser.history.maxUrlLength).
 export function reportUrl(d: ReportDetails): string {
-    const bytes = new TextEncoder().encode(JSON.stringify(d))
+    const bytes = new TextEncoder().encode(JSON.stringify(d).padEnd(2000))
     let bin = ''
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
     return `${FEEDBACK_URL}#r=${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
 }
 
-// The form, with the details in its link, or bare when the browser's setting keeps them or
-// they can't be read.
-export async function openReport(withDetails = true): Promise<void> {
-    const url = withDetails ? await buildReportDetails().then(reportUrl).catch(() => FEEDBACK_URL) : FEEDBACK_URL
+// The form's address for these details, which on Chrome and Edge wait here for its page
+async function formUrl(d: ReportDetails): Promise<string> {
+    if (__BUILT_FOR__ === 'firefox') return reportUrl(d)
+    await api.storage.session.set({ [WAITING]: d })
+    return api.runtime.id === STORE_ID ? FEEDBACK_URL : `${FEEDBACK_URL}#from=${api.runtime.id}`
+}
+
+async function openForm(withDetails: boolean): Promise<void> {
+    const url = withDetails ? await buildReportDetails().then(formUrl).catch(() => FEEDBACK_URL) : FEEDBACK_URL
     await api.tabs.create({ url })
 }
 
-// Firefox's permissions.request, with the data_collection key that chrome's types lack
-export interface DataCollectionPermissions {
-    request(permissions: { data_collection: string[] }): Promise<boolean>
+// One at a time: a click while the last one still opens its page (a double click), or while
+// Firefox's question is open, joins it. The details are given once, so a second form would
+// come up without them, and Firefox would ask twice.
+let opening: Promise<void> | undefined
+const once = (open: () => Promise<void>): Promise<void> => (opening ??= open().finally(() => (opening = undefined)))
+
+// The form, with the details, or bare when the browser's setting keeps them or they can't be
+// read or left
+export const openReport = (withDetails = true): Promise<void> => once(() => openForm(withDetails))
+
+// The details waiting for the form's page, given once: null when there are none, or only
+// some from too long ago.
+export async function takeReport(): Promise<ReportDetails | null> {
+    const d = (await api.storage.session.get([WAITING]))[WAITING] as ReportDetails | undefined
+    await api.storage.session.remove(WAITING)
+    return d && Date.now() - d.t < REPORT_WAIT_MS ? d : null
 }
 
-// Whether Firefox lets a report's details go. Firefox asks people about "technical and
+// Firefox's permissions, with the data_collection key that chrome's types lack
+type AskOrLook = (permissions: { data_collection: string[] }) => Promise<boolean>
+type DataCollectionPermissions = { request: AskOrLook; contains: AskOrLook }
+
+// Whether the browser lets a report's details go. Firefox asks people about "technical and
 // interaction data" (the manifest's optional data_collection), and the details are that,
-// so they go only with a yes. Once it has a yes, Firefox answers without asking; after a
-// no it asks again on the next click. A Firefox from before that setting (109 to 139)
-// refuses the data_collection key: it has nothing to ask, so the details go, and the form
-// shows all of them and sends nothing until the person does.
-export async function detailsAllowed(permissions: DataCollectionPermissions): Promise<boolean> {
+// so they go only with a yes. `request` asks: once it has a yes, Firefox answers without
+// asking, and after a no it asks again on the next click. `contains` only looks for a yes.
+// A Firefox from before that setting (109 to 139) refuses the data_collection key: it has
+// nothing to ask, so the details go, and the form shows all of them and sends nothing until
+// the person does.
+async function detailsAllowed(how: 'request' | 'contains'): Promise<boolean> {
+    if (__BUILT_FOR__ !== 'firefox') return true
     try {
-        return (await permissions.request({ data_collection: ['technicalAndInteraction'] })) === true
+        const permissions = api.permissions as unknown as DataCollectionPermissions
+        return (await permissions[how]({ data_collection: ['technicalAndInteraction'] })) === true
     } catch (e) {
         return /data_collection/.test(String((e as Error)?.message || e))
     }
 }
 
-// "Report a problem" in the popup and on the Help, Options and welcome pages. Call it first
-// in the click: Firefox asks only while the click still counts as the person's own action,
-// so the request goes out before anything here waits.
-export async function reportProblem(): Promise<void> {
-    const details =
-        __BUILT_FOR__ === 'firefox' ? await detailsAllowed(api.permissions as unknown as DataCollectionPermissions) : true
-    await openReport(details)
-}
+// "Report a problem" on the Help page, or any other in a tab. Call it first in the click:
+// Firefox asks only while the click still counts as the person's own action, so the request
+// goes out before anything here waits.
+export const reportProblem = (): Promise<void> => once(async () => openForm(await detailsAllowed('request')))
+
+// "Report a problem" in the popup, which never asks: answering Firefox's question can close
+// the popup, and the form that was to open next goes with it. On Windows the question even
+// comes up behind the popup (Mozilla's bug 1798454). So the popup only looks for a yes, and
+// without one opens the Help page at a button that asks, as nothing closes a tab.
+const REPORT_PAGE = 'src/help.html#report'
+export const reportFromPopup = (): Promise<void> =>
+    once(async () => {
+        if (await detailsAllowed('contains')) await openForm(true)
+        else await api.tabs.create({ url: api.runtime.getURL(REPORT_PAGE) })
+    })

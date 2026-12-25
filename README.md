@@ -101,13 +101,28 @@ later (SPA navigation, "load more").
 removals and re-approvals by item id, installs, updates and option changes. A quiet
 hour of checks is one line, so the log holds about a week. It never holds the
 username, tokens, post text, or who and what is watched. "Report a problem", in the
-popup and on the Options, Help and welcome pages, opens ghostedwatch.com/feedback.html with the version,
-a status summary and the log in the link's `#fragment`, which never goes to the
-server; nothing is sent until the person presses Send (`report.ts`). On Firefox
-these details are Mozilla's "technical and interaction data", declared optional in
-the manifest: on Firefox 140 and later the click asks Firefox for it first
+popup and on the Options, Help and welcome pages, opens ghostedwatch.com/feedback with
+the version, a status summary and the log filled in; nothing is sent until the person
+presses Send (`report.ts`).
+
+The details stay out of the form's address, which the browser's history keeps and
+Chrome uploads when the history is synced. On Chrome and Edge the form's page asks the
+extension for them, and gets them once, within five minutes of the click.
+`externally_connectable` in the manifest lets that page ask and no other, and it gets
+nothing else. A copy loaded from a folder has an id the page can't know, so its form
+opens at `/feedback#from=<that id>`. Firefox lets no page ask an extension, so there the
+details are in the link's `#fragment`, which never goes to the server. Firefox's history
+keeps no address over 2,000 characters (`browser.history.maxUrlLength`), and `reportUrl`
+makes every link longer than that.
+
+On Firefox these details are Mozilla's "technical and interaction data", declared
+optional in the manifest: on Firefox 140 and later the click asks Firefox for it first
 (`permissions.request`), and a no opens the form without them. Firefox 109 to 139
-have no such setting, so the details go. On the form the person can send the report
+have no such setting, so the details go. Answering that question can close the popup
+before it opens the form, and on Windows the question comes up behind the popup
+([Mozilla's bug 1798454](https://bugzilla.mozilla.org/show_bug.cgi?id=1798454)), so the
+popup never asks. It only looks for a yes (`permissions.contains`), and without one opens
+the Help page at `#report`, whose button asks. On the form the person can send the report
 privately (stored by the site and filed as an issue in a private repo) or post it as
 a public issue here, from `.github/ISSUE_TEMPLATE/problem.yml`, with the item ids
 hidden.
@@ -201,26 +216,42 @@ https://github.com/fregante/chrome-webstore-upload/blob/main/How%20to%20generate
 AMO keys — https://addons.mozilla.org/developers/addon/api/key/.
 
 ```bash
-yarn publish:all           # checks → preflight → Chrome (waits for you) → Firefox
+yarn publish:all           # checks (its logins too) → preflight → Chrome → Firefox
                            #   (only waits on AMO); a rerun publishes only to the
-                           #   stores still missing this version
-yarn publish:chrome        # CWS: fresh prod build → upload zip → pauses while you
-                           #   paste the description (the CWS API can't update listing
-                           #   text; it's copied to your clipboard + the dashboard
-                           #   opens) → publish. Expired refresh token? It offers
-                           #   `yarn refresh:chrome` (localhost OAuth flow that
-                           #   rewrites .env) and retries.
+                           #   stores still missing this version. If Chrome is
+                           #   still reviewing an older one, it asks whether to
+                           #   cancel that review, or leaves Chrome out
+                           #   (--cancel-review cancels it without asking)
+yarn publish:dry           # rehearse that: all of it but the uploads and what
+                           #   follows them. It says where a publish would stop.
+yarn publish:login         # sign in, once, to the Chrome that fills in the dashboard
+yarn publish:forms         # compare the dashboard's description and icon with the
+                           #   files (--save puts them in)
+yarn publish:chrome        # CWS: fresh prod build → upload zip → puts the
+                           #   description and the icon in the dashboard (the CWS
+                           #   API can't) with the Chrome `publish:login` signs in,
+                           #   or waits while you do → publish. Expired refresh token? It
+                           #   offers `yarn refresh:chrome` (localhost OAuth flow
+                           #   that rewrites .env) before it builds.
 yarn publish:firefox       # AMO: fresh prod build → source.zip (git archive of the
                            #   built commit) → web-ext sign (listed; returns once AMO
                            #   has the version, without waiting for approval) →
-                           #   updates the store description through the AMO API.
-yarn publish:firefox:text  # only push STORE_DESCRIPTION.txt to the AMO listing
+                           #   updates the store description and icon through the
+                           #   AMO API.
+yarn publish:firefox:text  # only push STORE_DESCRIPTION.txt and the icon to the
+                           #   AMO listing
 yarn publish:release       # the version's GitHub release, once every store has
                            #   it, pushing its commit first when GitHub lacks it
                            #   (publish:all runs it last; --dry-run shows it
                            #   without making it)
 yarn publish:log           # what went to which store, when, and what failed
 ```
+
+The stores keep the pictures on the extension's page apart from its packages, so
+`shared.json` names the files for them (`listingPictures`: only the icon now). To
+have a publish put in screenshots or promo tiles too, add them to the repo and name
+them there: `smallTile` (440×280), `largeTile` (1400×560), and `screenshots`, a list
+(1280×800 or 640×400), all PNG.
 
 The GitHub release, which [INSTALL.md](INSTALL.md) points to, holds the
 `chrome.zip` the Chrome Web Store took (kept in `release-files/`, gitignored)

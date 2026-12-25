@@ -1206,6 +1206,19 @@ a.wrow-title:hover {
     line-height: 1.55;
     color: var(--ink);
 }
+.help-report {
+    margin-bottom: 30px;
+}
+.help-report button {
+    margin-top: 12px;
+    padding: 8px 14px;
+    border: none;
+    border-radius: 7px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+}
 .help-chip {
     display: inline-flex;
     align-items: center;

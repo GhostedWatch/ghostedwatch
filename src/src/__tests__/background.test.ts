@@ -83,6 +83,7 @@ const makeBrowser = () => ({
         onInstalled: on.installed,
         onStartup: on.startup,
         onMessage: on.message,
+        onMessageExternal: { addListener: () => {} },
     },
     alarms: {
         get: async () => timer,

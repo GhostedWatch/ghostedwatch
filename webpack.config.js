@@ -62,6 +62,8 @@ function transformManifest(buffer) {
         manifest.browser_action = manifest.action
         delete manifest.action
         manifest.web_accessible_resources = manifest.web_accessible_resources[0].resources
+        // Firefox doesn't know it: a report's details go in the form's link there (report.ts)
+        delete manifest.externally_connectable
         manifest.content_security_policy = manifest.content_security_policy.extension_pages
     }
     return JSON.stringify(manifest, null, 2)

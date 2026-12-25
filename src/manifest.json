@@ -80,6 +80,11 @@
             "world": "MAIN"
         }
     ],
+    "externally_connectable": {
+        "matches": [
+            "https://ghostedwatch.com/feedback"
+        ]
+    },
     "background": {
         "service_worker": "background.js"
     },

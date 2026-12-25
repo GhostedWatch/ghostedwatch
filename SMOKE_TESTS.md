@@ -225,3 +225,12 @@ them again a few hours later.
     community named.
 19. A day after turning it on, the log has a line like "personal archive: saving
     worked, copies shown: 1 to 9".
+20. Firefox only, as `tests/e2e/report.spec.js` checks this in Chromium: press
+    **Report a problem** right after installing, when the log is short, and again
+    when it's long. The form shows the log both times. Then search the browser's
+    history for ghostedwatch.com: no address in it has `#r=`.
+21. Firefox 140 or later, on Windows if you can: in `about:addons`, turn off
+    GhostedWatch's "technical and interaction data" and press **Report a problem** in
+    the popup. The Help page opens with a card at the top. Its button brings Firefox's
+    question, and the form opens after **Deny**, without the log. Do it again with
+    **Allow**: the form shows the log. After that, the popup opens the form at once.

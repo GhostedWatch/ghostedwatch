@@ -15,6 +15,7 @@ import { runOtherCycle, runSourceCycle, watchOtherFromPage } from './src/other'
 import { beginCheck, endCheck, errorText, logEvent, note } from './src/diaglog'
 import { isArchiveAction } from './src/archive-messages'
 import { watchButtonsChanged } from './src/watch-tabs'
+import { takeReport } from './src/report'
 import {
     handleArchiveMessage,
     forgetTab,
@@ -571,6 +572,16 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
             return false
     }
 })
+
+// The report form's page asks for the details that Report a problem left for it. The
+// manifest's externally_connectable lets no other page or extension ask. Firefox has no
+// such key, and its form has them in its link (report.ts).
+if (__BUILT_FOR__ === 'chrome')
+    api.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
+        if (message?.action !== 'report-details') return false
+        takeReport().then(sendResponse, () => sendResponse(null))
+        return true
+    })
 
 // Last line of the module: if this prints, every listener above registered.
 dlog('background started (v' + __VERSION__ + ', ' + __BUILT_FOR__ + ')')
