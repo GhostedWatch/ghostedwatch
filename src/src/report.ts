@@ -140,9 +140,11 @@ export function reportUrl(d: ReportDetails): string {
     return `${FEEDBACK_URL}#r=${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
 }
 
-// The form, with the details in its link, or bare when the browser's setting keeps them.
+// The form, with the details in its link, or bare when the browser's setting keeps them or
+// they can't be read.
 export async function openReport(withDetails = true): Promise<void> {
-    await api.tabs.create({ url: withDetails ? reportUrl(await buildReportDetails()) : FEEDBACK_URL })
+    const url = withDetails ? await buildReportDetails().then(reportUrl).catch(() => FEEDBACK_URL) : FEEDBACK_URL
+    await api.tabs.create({ url })
 }
 
 // Firefox's permissions.request, with the data_collection key that chrome's types lack
@@ -164,9 +166,9 @@ export async function detailsAllowed(permissions: DataCollectionPermissions): Pr
     }
 }
 
-// "Report a problem" in the popup and on the Help page. Call it first in the click: Firefox
-// asks only while the click still counts as the person's own action, so the request goes
-// out before anything here waits.
+// "Report a problem" in the popup and on the Help, Options and welcome pages. Call it first
+// in the click: Firefox asks only while the click still counts as the person's own action,
+// so the request goes out before anything here waits.
 export async function reportProblem(): Promise<void> {
     const details =
         __BUILT_FOR__ === 'firefox' ? await detailsAllowed(api.permissions as unknown as DataCollectionPermissions) : true

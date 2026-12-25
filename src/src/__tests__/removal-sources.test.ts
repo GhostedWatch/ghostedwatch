@@ -3,6 +3,7 @@ import {
     REMOVAL_SOURCES,
     isKnownRemovalSource,
     isRemovalPlaceholder,
+    pillLabel,
     removalSourceLabel,
     removalSourceTooltip,
     siteRemovalText,
@@ -125,6 +126,17 @@ describe('removalSourceTooltip', () => {
         expect(removalSourceTooltip('someNewFilter', 'comment')).toBe(
             'The site shows it to others as “Comment removed.”',
         )
+    })
+})
+
+describe('pillLabel (who removed it, in a few words)', () => {
+    it('names moderators, filters, admins and bans, and says plain "Removed" when unsure', () => {
+        expect(pillLabel('moderator')).toBe('Removed by moderators')
+        expect(pillLabel('riskFilter')).toBe('Removed by moderators')
+        expect(pillLabel('politicsFilterPending')).toBe('Removed by filter (pending)')
+        expect(pillLabel('contentPolicy')).toBe('Removed by admins')
+        expect(pillLabel('nuke')).toBe('Removed: author banned')
+        for (const source of ['', 'deleted', 'someNewFilter', 'constructor']) expect(pillLabel(source)).toBe('Removed')
     })
 })
 

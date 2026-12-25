@@ -49,6 +49,20 @@ export function winDomainOf(host: string): string | null {
     return WIN_DOMAINS.find(d => host === d || host.endsWith('.' + d)) || null
 }
 
+// A web address's host, or '' when it isn't one
+export function hostOf(address: string | undefined): string {
+    try {
+        return new URL(address || '').hostname
+    } catch {
+        return ''
+    }
+}
+// A .win site as people know it: patriots.win, whichever of its subdomains this is
+export function siteName(origin: string): string {
+    const host = hostOf(origin)
+    return winDomainOf(host) || host
+}
+
 // The brand ghost silhouette (viewBox 0 0 24 24) — one source of truth for the
 // in-page Watch button, the extension pages, and the icon.
 export const GHOST_PATH =

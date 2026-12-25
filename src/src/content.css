@@ -70,12 +70,6 @@ h2 {
     color: var(--ink-dim);
     font-size: 12px;
 }
-.row {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    margin: 8px 0;
-}
 button {
     font-size: 13px;
     padding: 6px 10px;
@@ -160,13 +154,6 @@ a:hover {
 }
 .badge.other {
     background: #3b5bdb;
-}
-.result {
-    margin: 8px 0;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--subtle);
-    font-size: 13px;
 }
 
 /* ---- legacy status helpers (kept for non-popup callers) ---- */
@@ -264,8 +251,53 @@ a:hover {
     border-radius: 3px 3px 0 0;
 }
 
+/* The popup, Options and the welcome page: greys and status colors that read at 4.5:1 or
+   more on every background they're on, in both themes */
+.gw-pop,
+.opt,
+.wel {
+    --ink-dim: #6b6b74;
+    --link: #0069b8;
+    --alarm-fg: #b83200;
+    --warn-fg: #7d5e00;
+    --ok-fg: #14703f;
+}
+@media (prefers-color-scheme: dark) {
+    .gw-pop,
+    .opt,
+    .wel {
+        --ink-dim: #a2a2ad;
+        --accent: #d93a00;
+        --link: #5aa0e6;
+        --alarm-fg: #ff8a5c;
+        --warn-fg: #e0b73a;
+        --ok-fg: #4fcb8c;
+    }
+}
+/* the one thing to do */
+.gw-cta {
+    padding: 11px 15px;
+    border: none;
+    border-radius: 9px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+}
+/* a button that reads as a link: it does something here, where a link opens a page */
+.gw-link {
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: var(--link);
+}
+.gw-link:hover {
+    text-decoration: underline;
+    filter: none;
+}
+
 /* ============================================================= */
-/* Popup redesign — calmer, status-first                          */
+/* Popup: what was checked and when, then what's removed          */
 /* ============================================================= */
 .gw-pop {
     width: 340px;
@@ -325,50 +357,77 @@ a:hover {
 .gw-status {
     display: flex;
     gap: 10px;
-    align-items: center;
     padding: 12px 14px;
 }
 .gw-status-ico {
-    font-size: 16px;
-    line-height: 1;
     flex: none;
+    font-size: 16px;
+    line-height: 1.1;
 }
-.gw-status-txt {
+.gw-status-title {
+    margin: 0;
     font-size: 13px;
     font-weight: 600;
     line-height: 1.35;
+}
+.gw-status-txt {
+    margin: 2px 0 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--ink);
+}
+.gw-status.start {
+    background: var(--subtle);
+}
+.gw-status.start .gw-status-title {
+    font-size: 15px;
+    font-weight: 700;
+}
+.gw-status.ok {
+    background: var(--ok-bg);
+    color: var(--ok-fg);
 }
 .gw-status.alarm {
     background: var(--alarm-bg);
     color: var(--alarm-fg);
 }
-.gw-status.clear {
-    background: var(--ok-bg);
-    color: var(--ok-fg);
-}
-.gw-status.disconnected {
+.gw-status.warn {
     background: var(--warn-bg);
     color: var(--warn-fg);
 }
 
 .gw-body {
-    padding: 10px 14px 4px;
+    padding: 10px 14px 6px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
 }
 .gw-body:empty {
     display: none;
 }
+.gw-login-note {
+    margin: -2px 0 2px;
+    font-size: 11.5px;
+    text-align: center;
+    color: var(--ink-dim);
+}
+.gw-grp {
+    margin: 4px 0 -2px;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+.gw-grp-new {
+    margin-left: 3px;
+    color: var(--alarm-fg);
+}
 
-/* compact, scannable removed row */
+/* one removal: who removed it, where and when, then its words */
 .gw-rrow {
     display: flex;
     gap: 10px;
-    padding: 10px;
+    padding: 8px 10px;
     background: var(--subtle);
     border-radius: 9px;
-    text-decoration: none;
     color: inherit;
 }
 .gw-rrow:hover {
@@ -385,39 +444,43 @@ a:hover {
     background: #b000b0;
 }
 .gw-rrow.reapproved .gw-rrow-bar {
-    background: #2a7d2a;
+    background: var(--ok-fg);
+}
+.gw-rrow.deleted .gw-rrow-bar {
+    background: var(--ink-dim);
 }
 .gw-rrow-main {
     flex: 1;
     min-width: 0;
 }
+/* who removed it gets the room it needs, and the community what's left */
 .gw-rrow-head {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    margin-bottom: 3px;
+    display: grid;
+    grid-template-columns: fit-content(100%) minmax(0, 1fr) auto;
+    column-gap: 6px;
+    align-items: baseline;
+    margin-bottom: 2px;
+    font-size: 11.5px;
+    color: var(--ink-dim);
+}
+.gw-rrow-kind,
+.gw-rrow-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .gw-rrow-kind {
-    font-size: 10px;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--accent);
-}
-.gw-rrow.shadow_removed .gw-rrow-kind {
-    color: #b000b0;
+    color: var(--alarm-fg);
 }
 .gw-rrow.reapproved .gw-rrow-kind {
-    color: #2a7d2a;
+    color: var(--ok-fg);
 }
-.gw-rrow-sub {
-    font-size: 11px;
+.gw-rrow.deleted .gw-rrow-kind {
     color: var(--ink-dim);
 }
 .gw-rrow-ago {
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--ink-dim);
+    white-space: nowrap;
 }
 .gw-rrow-txt {
     font-size: 12.5px;
@@ -427,141 +490,50 @@ a:hover {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+.gw-rrow-txt b {
+    font-weight: 600;
+}
 .gw-more {
-    text-align: center;
+    align-self: center;
     font-size: 12px;
-    padding: 2px;
 }
 
-.gw-reconnect {
-    width: 100%;
-    padding: 11px;
-    border: none;
-    border-radius: 9px;
-    background: var(--warn-fg);
-    color: #fff;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.gw-clear-card {
-    display: flex;
-    gap: 11px;
-    align-items: center;
-    padding: 12px;
-    background: var(--subtle);
-    border-radius: 9px;
-}
-.gw-clear-title {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--ink);
-    margin-bottom: 2px;
-}
-.gw-clear-sub {
-    font-size: 11.5px;
-    color: var(--ink-dim);
-}
-
-/* contextual "watch this user / feed" affordance */
-.gw-watch-ctx {
+/* the page the popup opened over */
+.gw-ctx {
     display: flex;
     gap: 9px;
     align-items: center;
-    padding: 10px 12px;
-    border: 1px dashed var(--field-border);
+    padding: 8px 10px 8px 12px;
+    border: 1px solid var(--hairline);
     border-radius: 9px;
 }
-.gw-watch-ctx-main {
+.gw-ctx-main {
     flex: 1;
     min-width: 0;
 }
-.gw-watch-ctx-title {
+.gw-ctx-name {
     font-size: 12px;
     font-weight: 600;
-    color: var(--ink);
-}
-.gw-watch-ctx-name {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--accent);
+    line-height: 1.35;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.gw-watch-ctx-note {
-    font-size: 11px;
-    color: var(--ink-dim);
-    margin-top: 3px;
+.gw-ctx-note {
+    font-size: 11.5px;
     line-height: 1.35;
+    color: var(--ink-dim);
 }
-.gw-watch-ctx.watching {
-    border-style: solid;
-    border-color: var(--ok-fg);
-    background: var(--ok-bg);
-}
-.gw-watch-ctx.watching .gw-watch-ctx-title {
+.gw-ctx.watching .gw-ctx-note {
     color: var(--ok-fg);
 }
-.gw-watch-ctx.watching .gw-watch-ctx-name {
-    color: var(--ink);
-}
-.gw-watch-ctx button {
+.gw-ctx button {
     flex: none;
-    border: none;
-    background: var(--accent);
-    color: #fff;
-    font-weight: 600;
+    padding: 6px 11px;
     border-radius: 7px;
-    padding: 7px 11px;
-    align-self: flex-start;
-}
-.gw-watch-ctx button.gw-ctx-off {
-    background: var(--subtle);
-    color: var(--ink-dim);
-}
-
-/* the personal archive's invite, once, until it's answered */
-.gw-invite {
-    padding: 10px 12px;
-    border: 1px solid var(--accent);
-    border-radius: 9px;
-}
-.gw-invite-title {
-    font-size: 12px;
+    background: var(--field-bg);
+    font-size: 12.5px;
     font-weight: 600;
-    color: var(--ink);
-}
-.gw-invite-note {
-    font-size: 11px;
-    color: var(--ink-dim);
-    margin-top: 3px;
-    line-height: 1.35;
-}
-.gw-invite-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-}
-.gw-invite button {
-    border: none;
-    background: var(--accent);
-    color: #fff;
-    font-weight: 600;
-    border-radius: 7px;
-    padding: 7px 11px;
-}
-.gw-invite button.gw-invite-later {
-    background: var(--subtle);
-    color: var(--ink-dim);
-}
-.gw-invite.done {
-    border-color: var(--ok-fg);
-    background: var(--ok-bg);
-}
-.gw-invite.done .gw-invite-title {
-    color: var(--ok-fg);
 }
 
 /* "Report a problem" (report.ts) under the nav */
@@ -585,7 +557,7 @@ a:hover {
 .gw-nav {
     display: flex;
     gap: 2px;
-    padding: 6px;
+    padding: 4px 6px;
     border-top: 1px solid var(--hairline);
 }
 .gw-nav-btn {
@@ -594,7 +566,7 @@ a:hover {
     flex-direction: column;
     align-items: center;
     gap: 3px;
-    padding: 8px 2px;
+    padding: 7px 2px;
     border: none;
     border-radius: 8px;
     background: transparent;
@@ -610,104 +582,106 @@ a:hover {
     line-height: 1;
 }
 .gw-nav-lbl {
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 500;
 }
 
 /* ============================================================= */
-/* Options redesign — grouped, aligned, calm                      */
+/* Options: every control saves as it's changed                   */
 /* ============================================================= */
-.opt-wrap {
-    padding: 10px 16px;
-}
-.opt-card {
-    width: 460px;
-    max-width: 100%;
+.opt {
+    max-width: 600px;
     margin: 0 auto;
-    background: var(--surface);
-    border-radius: 10px;
-    overflow: hidden;
-    box-shadow: var(--shadow);
+    padding: 18px 20px 24px;
 }
-.opt-head {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 14px 18px;
-    background: #1c1c22;
+.opt h2 {
+    margin: 18px 0 8px;
+    color: var(--ink);
 }
-.opt-head-title {
-    flex: 1;
-    font-size: 15px;
-    font-weight: 700;
-    color: #fff;
-}
-.opt-head-link {
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--accent-soft);
-}
-.opt-body {
-    padding: 16px 18px;
-}
-.opt-section-label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+.opt-lead {
+    margin: 0;
+    font-size: 13px;
     color: var(--ink-dim);
-    margin-bottom: 10px;
 }
 .opt-group {
     border: 1px solid var(--hairline);
     border-radius: 11px;
-    overflow: hidden;
-    margin-bottom: 16px;
 }
 .opt-row {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 14px;
     padding: 12px 15px;
+}
+.opt-row + .opt-row {
+    border-top: 1px solid var(--hairline);
 }
 .opt-row-main {
     flex: 1;
+    min-width: 0;
 }
 .opt-row-title {
     font-size: 13.5px;
     font-weight: 600;
     color: var(--ink);
 }
-.opt-row-desc {
-    font-size: 11.5px;
-    color: var(--ink-dim);
-    margin-top: 2px;
-    line-height: 1.4;
-}
-.opt-divider {
-    height: 1px;
-    background: var(--hairline);
-}
-.opt-num {
-    width: 46px;
-    text-align: center;
-}
-.opt-unit {
+.opt-row-desc,
+.opt-row-wrong {
+    margin: 2px 0 0;
     font-size: 12px;
+    line-height: 1.4;
     color: var(--ink-dim);
+}
+.opt-row-wrong {
+    font-weight: 600;
+    color: var(--alarm-fg);
+}
+.opt-row-wrong:empty {
+    display: none;
 }
 .opt-control {
     flex: none;
+    max-width: 60%;
     display: flex;
     align-items: center;
-    gap: 6px;
+    justify-content: flex-end;
+    gap: 8px;
+}
+/* its room is kept, so the words beside it don't move when it shows */
+.opt-said {
+    min-width: 50px;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: right;
+    color: var(--ok-fg);
+}
+.opt-said.failed {
+    color: var(--alarm-fg);
+}
+.opt-num {
+    width: 58px;
+    box-sizing: border-box;
+    text-align: center;
+}
+.opt-num[aria-invalid='true'] {
+    border-color: var(--alarm-fg);
+}
+.opt-select {
+    min-width: 0;
+    padding: 7px 8px;
+    border: 1px solid var(--field-border);
+    border-radius: 7px;
+    font-size: 12.5px;
+    background: var(--field-bg);
+    color: var(--ink);
+    font-family: inherit;
 }
 .opt-toggle {
     flex: none;
     width: 40px;
     height: 24px;
     border-radius: 12px;
-    background: var(--field-border);
+    background: #8a8a93;
     position: relative;
     cursor: pointer;
     border: none;
@@ -731,71 +705,27 @@ a:hover {
 .opt-toggle.on .opt-knob {
     left: 18px;
 }
-.opt-select {
-    padding: 7px 10px;
-    border: 1px solid var(--field-border);
-    border-radius: 7px;
-    font-size: 12.5px;
-    background: var(--field-bg);
-    color: var(--ink);
-    font-family: inherit;
-}
-.opt-save-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 16px;
-}
-.opt-save {
-    padding: 9px 18px;
-    border: none;
-    border-radius: 8px;
-    background: var(--accent);
-    color: #fff;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-}
-.opt-saved {
-    font-size: 12px;
-    color: var(--ok-fg);
-    font-weight: 500;
-}
-.opt-about {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding-top: 14px;
-    border-top: 1px solid var(--hairline);
-}
-.opt-ver {
-    font-size: 11px;
-    font-weight: 600;
-    color: #fff;
-    background: #1c1c22;
-    padding: 3px 7px;
-    border-radius: 5px;
-}
-.opt-about-txt {
-    font-size: 11.5px;
-    color: var(--ink-dim);
-}
-/* the personal archive's controls act at once */
 .opt-btn {
     flex: none;
     padding: 7px 11px;
-    border: 1px solid var(--field-border);
     border-radius: 7px;
     background: var(--field-bg);
-    color: var(--ink);
     font-size: 12.5px;
     font-weight: 600;
-    font-family: inherit;
-    cursor: pointer;
 }
 .opt-btn-danger {
     border-color: var(--alarm-fg);
     color: var(--alarm-fg);
+}
+/* one button with two names, as wide as the longer one whichever it shows */
+.opt-btn-asks {
+    display: grid;
+}
+.opt-btn-asks > span {
+    grid-area: 1 / 1;
+}
+.opt-btn-asks > .off {
+    visibility: hidden;
 }
 .opt-toggle:disabled,
 .opt-select:disabled,
@@ -803,14 +733,133 @@ a:hover {
     opacity: 0.55;
     cursor: default;
 }
-.opt-note {
-    font-size: 11.5px;
-    line-height: 1.4;
-    margin: -8px 2px 16px;
+.opt-foot {
+    margin: 18px 0 0;
+    font-size: 12.5px;
     color: var(--ink-dim);
 }
-.opt-note-warn {
-    color: var(--warn-fg);
+.opt-ver {
+    margin-right: 8px;
+    font-weight: 600;
+}
+@media (max-width: 560px) {
+    .opt-row {
+        flex-wrap: wrap;
+    }
+    .opt-row-main {
+        flex-basis: 100%;
+    }
+    .opt-control {
+        max-width: 100%;
+        margin-left: auto;
+    }
+}
+
+/* ============================================================= */
+/* Welcome page: opens once, right after installing               */
+/* ============================================================= */
+.wel {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 22px 26px 26px;
+}
+.wel h1 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+}
+.wel p {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+.wel-steps {
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.wel-step {
+    display: flex;
+    gap: 13px;
+    padding: 14px 15px;
+    border: 1px solid var(--hairline);
+    border-radius: 11px;
+}
+.wel-n {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--subtle);
+    font-size: 12.5px;
+    font-weight: 700;
+}
+.wel-main {
+    flex: 1;
+    min-width: 0;
+}
+.wel-main h2 {
+    margin: 2px 0 3px;
+    font-size: 14px;
+    color: var(--ink);
+}
+.wel-main h2 small {
+    margin-left: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-dim);
+}
+.wel-step.done .wel-n {
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+}
+.wel-step.done h2 {
+    color: var(--ok-fg);
+}
+.wel-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    align-items: center;
+    margin-top: 10px;
+    font-size: 13px;
+}
+.wel-turn-on {
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--field-bg);
+    font-weight: 600;
+}
+.wel-wrong {
+    color: var(--alarm-fg);
+}
+.wel .wel-wait,
+.wel .wel-fine {
+    font-size: 12.5px;
+    color: var(--ink-dim);
+}
+.wel .wel-wait {
+    margin-top: 9px;
+}
+.wel .wel-fine {
+    margin-top: 16px;
+}
+.wel-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border: 1px solid var(--field-border);
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    vertical-align: -2px;
 }
 
 /* ============================================================= */
@@ -1401,6 +1450,7 @@ a.wrow-title:hover {
     overflow: hidden;
 }
 .ins-dist-fill {
+    display: block; /* it's a span: without this it has no size, and no bar shows */
     height: 100%;
     background: var(--accent);
 }
@@ -1463,11 +1513,4 @@ a.wrow-title:hover {
     border-radius: 6px;
     max-width: 280px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-}
-
-/* the welcome page's line once the personal archive is on */
-.welcome-archive-on {
-    color: var(--ok-fg);
-    font-size: 13px;
-    font-weight: 600;
 }

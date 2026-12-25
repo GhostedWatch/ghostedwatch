@@ -27,14 +27,11 @@ export const ARCHIVE_DROPPED = 'archive-dropped'
 
 export const isArchiveAction = (action: unknown): boolean => ARCHIVE_ACTIONS.includes(action as string)
 
-// What the invites on the popup and the welcome page say
-export const ARCHIVE_INVITE_TEXT =
-    'When moderators remove a comment on a thread you opened, your copy can show in its place. ' +
-    'Copies are kept only in this browser, and you can clear them in options.'
-
-// How long copies are kept after a comment was last seen, in days
+// How long copies are kept after a comment was last seen, in days: the choices, what
+// turning them on starts with, and what it started with before 0.0.11 (storage.ts)
 export const ARCHIVE_DAYS = [7, 30, 90]
-export const ARCHIVE_DEFAULT_DAYS = 7
+export const ARCHIVE_DEFAULT_DAYS = 30
+export const ARCHIVE_DAYS_BEFORE = 7
 
 // Most comments in one save, most ids in one question or drop, and how many ids a tab
 // may ask about in a minute (the rest are asked the next minute)

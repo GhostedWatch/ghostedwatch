@@ -52,14 +52,14 @@ describe('the comment limits a whole-post watch can hit', () => {
 
 describe('the personal archive’s usage line', () => {
     it('counts comments and sizes them in KB below a megabyte, MB above', () => {
-        expect(archiveUsageLine(0, 0)).toBe('Nothing saved yet')
-        expect(archiveUsageLine(1, 300)).toBe('1 comment, 1 KB')
-        expect(archiveUsageLine(42, 51_200)).toBe('42 comments, 50 KB')
-        expect(archiveUsageLine(1234, 3.1 * 1024 * 1024)).toBe('1,234 comments, 3.1 MB')
-        expect(archiveUsageLine(90_000, 250 * 1024 * 1024)).toBe('90,000 comments, 250 MB')
+        expect(archiveUsageLine(0, 0)).toBe('No copies kept yet')
+        expect(archiveUsageLine(1, 300)).toBe('1 comment kept, about 1 KB')
+        expect(archiveUsageLine(42, 51_200)).toBe('42 comments kept, about 50 KB')
+        expect(archiveUsageLine(1234, 3.1 * 1024 * 1024)).toBe('1,234 comments kept, about 3.1 MB')
+        expect(archiveUsageLine(90_000, 250 * 1024 * 1024)).toBe('90,000 comments kept, about 250 MB')
         // Just under a megabyte reads as one, never "1,024 KB"
-        expect(archiveUsageLine(9, 1023 * 1024)).toBe('9 comments, 1.0 MB')
+        expect(archiveUsageLine(9, 1023 * 1024)).toBe('9 comments kept, about 1.0 MB')
         // A store that couldn't be read
-        expect(archiveUsageLine(null, null)).toBe('Couldn’t be counted just now')
+        expect(archiveUsageLine(null, null)).toBe("The copies couldn't be counted just now")
     })
 })

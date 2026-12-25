@@ -24,6 +24,9 @@ Features:
 Made in America 🇺🇸 · Independent and private by design.
 
 VERSION HISTORY:
+0.0.11
+New welcome page, clearer popup, and Options that save as you change them.
+
 0.0.10
 Threads now list your removed and watched comments at the top, and alerts scroll there.
 

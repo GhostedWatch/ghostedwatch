@@ -42,10 +42,11 @@ export const launchArgs = [
     `--load-extension=${extensionPath}`,
     '--no-first-run',
     '--disable-gpu',
-    // Offline runs never reach the real sites (or the website, which the report link opens). The tab the extension opens on install
-    // (patriots.win) would otherwise load the live homepage in every fresh profile, and its
-    // content script's messages land in tests that count messages. Routed fakes still work:
-    // a fulfilled route never resolves the host.
+    // Offline runs never reach the real sites (or the website, which the report link opens).
+    // The patriots.win tab that installing opens behind the welcome page would otherwise load
+    // the live homepage in every fresh profile, and its content script's messages land in
+    // tests that count messages. Routed fakes still work: a fulfilled route never resolves
+    // the host.
     ...(live ? [] : ['--host-resolver-rules=MAP patriots.win ~NOTFOUND, MAP *.patriots.win ~NOTFOUND, MAP scored.co ~NOTFOUND, MAP *.scored.co ~NOTFOUND, MAP *.win ~NOTFOUND, MAP ghostedwatch.com ~NOTFOUND']),
 ]
 export { extensionPath }
@@ -85,3 +86,11 @@ export async function login(page) {
 }
 
 export const expect = test.expect
+
+// The open tab at this address, once there is one. (Waiting for the next new tab could
+// catch one that installing opened.)
+export async function tabAt(context, address) {
+    const find = () => context.pages().find(p => p.url() === address)
+    await expect.poll(() => !!find(), { message: `a tab at ${address}` }).toBe(true)
+    return find()
+}

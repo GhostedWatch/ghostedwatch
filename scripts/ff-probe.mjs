@@ -173,7 +173,7 @@ try {
     const inst = await m.send('Addon:Install', { path: path.resolve(EXT_DIR), temporary: true })
     console.log('installed:', JSON.stringify(inst))
 
-    await sleep(2500) // let onInstalled run (it opens patriots.win, which will fail to load offline — fine)
+    await sleep(2500) // let onInstalled run (it opens the welcome page, and patriots.win behind it, which fails to load offline: fine)
 
     // Resolve the internal moz-extension UUID from chrome context.
     await m.send('Marionette:SetContext', { value: 'chrome' })

@@ -46,8 +46,10 @@ export function toCSV(removed: RemovedRecord[]): string {
     const rows = removed.map(r => CSV_COLS.map(([, f]) => csvField(f(r))).join(','))
     return [header, ...rows].join('\n')
 }
+// The account that yours are noted with stays out, as it isn't in the CSV: the file may be
+// one you show to others
 export function toJSON(removed: RemovedRecord[]): string {
-    return JSON.stringify(removed, null, 2)
+    return JSON.stringify(removed, (key, value) => (key === 'account' ? undefined : value), 2)
 }
 
 function tally(values: string[]): Tally[] {

@@ -75,6 +75,7 @@ export interface ProfileComment {
     removal_source: string
     title: string // post title (posts only)
     text: string // body: raw_content when the API exposes it; '' once removed/blanked
+    account?: string // whose profile it was read from
 }
 
 // Authenticated GET against a .win origin's API. The X-Api-Key/X-Api-Secret header

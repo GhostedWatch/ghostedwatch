@@ -18,6 +18,11 @@ release's files. [INSTALL.md](INSTALL.md) has the steps.
 
 ## How it works
 
+Installing opens the extension's welcome page, with patriots.win in a tab behind it
+when no .win tab is open or all of them are asleep (`login.ts`), so someone already
+logged in there is connected without a click. The page follows the login and the first
+check as they happen.
+
 Detection runs in the **background service worker**, so it keeps working with no
 .win tab open (like reveddit real-time). The content script's only jobs are to
 capture your session and paint in-page highlights — all polling/detection is in the
@@ -34,7 +39,9 @@ background.
   host permissions, so it makes these cross-origin calls itself, with no tab open.
   On first run it pages through your whole history once (bounded to ~500 items,
   ~0.8s between pages) to find existing removals — recorded **without** per-item
-  notifications, summarized as a single "found N removed" notice. After that,
+  notifications, in a single "First check done" notice that calls them older (with "One
+  alert for each check" set, they come in that check's usual one). When they
+  were removed isn't known, so the popup and History show when each was posted. After that,
   ongoing checks fetch the first page each minute (~1 request; a page is 25 items,
   about a day for an active poster), and every 6 hours the next three pages too, so
   a removal or re-approval of something that has slid off page 1 is still caught.
@@ -45,6 +52,20 @@ background.
   sightings in a row on page 1 (one on the pages read every 6 hours) a removal is
   recorded, a notification fires, and the badge updates (each id notifies at most
   once, ever).
+- **A lost login.** About once an hour a check asks the site whose session it holds.
+  When the site refuses it, the session is dropped and the time noted, and the icon shows
+  a "!" until you're logged in again. An alert follows once the login has been gone for
+  30 minutes: one for each loss, and never two within 24 hours, however often the login
+  comes and goes (`takeLoginAlert` in `storage.ts`). None comes when alerts are off. A site
+  that doesn't answer isn't a lost login, and someone who never logged in gets neither.
+- **The popup's status** (`status.ts`) says only what was checked, with the time of the
+  last check (past your newest 25, also of the last 6-hourly one): how many of your recent
+  posts and comments are removed, that one looks removed until a second check has seen it
+  too, that the first check is still running, or since when the site hasn't answered. It
+  lists your removals apart from others', four rows at most, and fewer where they'd take it
+  past the 600 px a browser shows of a popup. Each check notes whose profile it read, and
+  only the account that's logged in counts as yours. Another account's removals are listed
+  under its name, and are yours again when it's back.
 - **Recovering your text.** A removed item's **list entry appears immediately** (its
   permalink is built from the uuid — no lookup needed). The **text** fills in right
   after:
@@ -79,8 +100,8 @@ later (SPA navigation, "load more").
 (`diaglog.ts`): which requests went out and how they failed, the session check,
 removals and re-approvals by item id, installs, updates and option changes. A quiet
 hour of checks is one line, so the log holds about a week. It never holds the
-username, tokens, post text, or who and what is watched. "Report a problem" in the
-popup (or on the Help page) opens ghostedwatch.com/feedback.html with the version,
+username, tokens, post text, or who and what is watched. "Report a problem", in the
+popup and on the Options, Help and welcome pages, opens ghostedwatch.com/feedback.html with the version,
 a status summary and the log in the link's `#fragment`, which never goes to the
 server; nothing is sent until the person presses Send (`report.ts`). On Firefox
 these details are Mozilla's "technical and interaction data", declared optional in
@@ -91,10 +112,10 @@ privately (stored by the site and filed as an issue in a private repo) or post i
 a public issue here, from `.github/ISSUE_TEMPLATE/problem.yml`, with the item ids
 hidden.
 
-**Personal archive (optional, off by default)**: turned on in Options, or from the
-popup's one-time invite or the welcome page, it keeps a copy of others' comments on
-thread pages you open, in the extension's IndexedDB, and shows yours under the
-site's removal notice when one of them is removed later. The page script
+**Personal archive (optional, off by default)**: turned on in Options or on the
+welcome page, it keeps a copy of others' comments on thread pages you open, in the
+extension's IndexedDB, and shows yours under the site's removal notice when one of
+them is removed later. The page script
 (`inject.ts`) passes on the thread data the page itself loads (`post/post.json` with
 `comments=true`, and `comment/thread`), always and unparsed, so the page can't tell
 whether the archive is on. The content script (`archive-page.ts`) reads it in idle
@@ -104,21 +125,25 @@ comment only for its own tab's thread, from a top-frame .win page in a normal wi
 already removed when read isn't kept, and one its author deletes is dropped, unless
 its copy already showed for a removal: that one stays, and shows after the deleted
 comment's author line where the site still draws it (when it has replies). Copies
-last 7, 30 or 90 days from when they were last seen, 250 MB at most, pruned daily.
+last 30 days from when they were last seen, or 7 or 90 if you choose, 250 MB at most,
+pruned daily. (Before 0.0.11 they started with 7, which copies that are on already keep.)
 A copy is drawn in a closed shadow root (`archive-copy.ts`). The rules for what a
 thread's data keeps, shows and drops are in `archive-messages.ts`, the store in
 `archive-store.ts`, and the live checks in `SMOKE_TESTS.md`.
 
-The extension only ever reads your own session's normal endpoints and stores text
-you authored, plus, with the personal archive on, the comments thread pages you open
-already loaded — **no undocumented content-recovery endpoint**. Default poll interval
-is 1 minute (one bulk request per check).
+The extension only ever reads the site's normal endpoints: your own content with your
+session, and what you watch without it. It stores text you authored, the posts and
+comments you watch as they read while they were up, and, with the personal archive on,
+the comments thread pages you open already loaded. It uses **no undocumented
+content-recovery endpoint**. Default poll interval is 1 minute (one bulk request per
+check, plus those for what you watch).
 
 See `src/background.ts` (service-worker orchestration), `src/src/poller.ts` (the
 detection cycle), `monitoring.ts` (removal transition logic + recording),
 `win-api.ts` (id↔uuid encoding, profile normalization, public-view classifier),
-`content.ts` / `inject.ts` (session + post capture, highlighting), `diaglog.ts` /
-`report.ts` (the log and problem reports), and `storage.ts`.
+`content.ts` / `inject.ts` (session + post capture, highlighting), `login.ts` (the welcome
+page, the icon and the lost-login alert), `status.ts` (what the popup says and lists),
+`diaglog.ts` / `report.ts` (the log and problem reports), and `storage.ts`.
 
 ## Develop
 

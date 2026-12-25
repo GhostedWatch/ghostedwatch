@@ -176,7 +176,7 @@ import {
     updateOtherItems,
     setOtherItems,
     getOptions,
-    setOptions,
+    changeOptions,
     watchedIds,
     autoCommentRoom,
     DEFAULT_OPTIONS,
@@ -230,7 +230,7 @@ afterAll(() => {
 beforeEach(async () => {
     listOther = answerFromStorage
     await setOtherItems({})
-    await setOptions(DEFAULT_OPTIONS)
+    await changeOptions(DEFAULT_OPTIONS)
     await told()
     delivered.length = 0
 })
@@ -270,13 +270,13 @@ describe('the content script', () => {
     })
 
     it('takes the buttons off and puts them back with the Options switch, keeping up with watches meanwhile', async () => {
-        await setOptions({ ...(await getOptions()), watchButtons: false })
+        await changeOptions({ watchButtons: false })
         await told()
         expect(buttons()).toHaveLength(0)
 
         // a watch made while they're off, and an interval change, which the tab doesn't hear
         await addOtherItem(watchOf(B))
-        await setOptions({ ...(await getOptions()), interval: 5 })
+        await changeOptions({ interval: 5 })
         await told()
         expect(delivered).toEqual([
             { action: WATCH_STATE, on: false },
@@ -284,7 +284,7 @@ describe('the content script', () => {
         ])
         expect(buttons()).toHaveLength(0)
 
-        await setOptions({ ...(await getOptions()), watchButtons: true })
+        await changeOptions({ watchButtons: true })
         await told()
         expect(buttons()).toHaveLength(2)
         expect(label(A)).toBe('Watch')

@@ -8,7 +8,7 @@
 import api from './api'
 import { APP_NAME, NS } from './constants'
 import type { ShownCopy } from './archive-messages'
-import { removalSourceTooltip } from './removal-sources'
+import { pillLabel, removalSourceTooltip } from './removal-sources'
 import { fullTimestamp, prettyAgo } from './time'
 import { DARK_ATTR } from './page-theme'
 
@@ -58,24 +58,6 @@ const STYLES = `
 :host([${DARK_ATTR}]) .points,
 :host([${DARK_ATTR}]) .when { color: rgba(255, 255, 255, 0.6); }
 `
-
-// The pill by who removed it, as the site's data names it. The tooltip is the site's
-// own wording (removal-sources.ts), which the risk filter reads as moderators'.
-const PILLS: Record<string, string> = {
-    moderator: 'Removed by moderators',
-    riskFilter: 'Removed by moderators',
-    nuke: 'Removed: author banned',
-    contentPolicy: 'Removed by admins',
-    admin: 'Removed by admins',
-    communityFilter: 'Removed by filter',
-    spamFilter: 'Removed by filter',
-    politicsFilter: 'Removed by filter',
-}
-export function pillLabel(source: string): string {
-    const pending = source.endsWith('Pending')
-    const base = PILLS[pending ? source.slice(0, -'Pending'.length) : source] || 'Removed'
-    return pending ? `${base} (pending)` : base
-}
 
 // A time ahead of this browser's clock counts as now
 const ago = (ms: number) => prettyAgo(Math.min(ms, Date.now()))

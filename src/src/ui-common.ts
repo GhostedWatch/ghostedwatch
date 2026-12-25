@@ -1,5 +1,6 @@
 import { MAX_AUTO_PER_POST, MAX_AUTO_TOTAL, type RemovedRecord } from './storage'
 import api from './api'
+import { fullTimestamp } from './time'
 
 const LIMIT = `the ${MAX_AUTO_TOTAL.toLocaleString('en-US')}-comment limit is reached`
 // What a whole-post watch can't follow, if anything, for its row on the Watching page.
@@ -20,11 +21,11 @@ export function sendMessage<T = any>(message: unknown): Promise<T> {
     return api.runtime.sendMessage(message)
 }
 
-// The personal archive's usage line on the options page: "1,234 comments, 3.1 MB".
-// Null counts are a store that couldn't be read.
+// The personal archive's usage line on the options page: "1,234 comments kept, about
+// 3.1 MB". Null counts are a store that couldn't be read.
 export function archiveUsageLine(comments: number | null, bytes: number | null): string {
-    if (comments === null || bytes === null) return 'Couldn’t be counted just now'
-    if (!(comments > 0)) return 'Nothing saved yet'
+    if (comments === null || bytes === null) return "The copies couldn't be counted just now"
+    if (!(comments > 0)) return 'No copies kept yet'
     const count = `${comments.toLocaleString('en-US')} ${comments === 1 ? 'comment' : 'comments'}`
     const KB = 1024
     const MB = KB * KB
@@ -32,7 +33,7 @@ export function archiveUsageLine(comments: number | null, bytes: number | null):
         bytes < 1000 * KB
             ? `${Math.max(1, Math.round(bytes / KB))} KB`
             : `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`
-    return `${count}, ${size}`
+    return `${count} kept, about ${size}`
 }
 
 // A removed item's state for styling. The public-view audit marks an item hidden from
@@ -43,6 +44,10 @@ export function displayStatus(rec: RemovedRecord): string {
     if (rec.hidden || rec.status === 'shadow_removed') return 'shadow_removed'
     return rec.status
 }
+
+// When a removal was found and its item posted, in full, for the tooltip on its time
+export const foundAndPosted = (rec: RemovedRecord): string =>
+    `found ${fullTimestamp(rec.observed_utc)}${rec.created ? ` · posted ${fullTimestamp(rec.created)}` : ''}`
 
 // Short, human label for a removed item's status (no "publicly_" noise).
 export function statusLabel(rec: RemovedRecord): string {

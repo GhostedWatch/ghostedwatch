@@ -21,7 +21,6 @@ import {
     addNotifiedIds,
     removeNotifiedIds,
     pushChange,
-    getUnseenCount,
     getOtherCursor,
     setOtherCursor,
     OTHER_POSTS_PER_CYCLE,
@@ -39,7 +38,7 @@ import {
     type RemovedRecord,
     type WatchSource,
 } from './storage'
-import { setUnseenBadge } from './common'
+import { refreshBadge } from './login'
 import { note, idList } from './diaglog'
 
 // Capture a post/comment the user just clicked Watch on. Given only the ids from the
@@ -353,7 +352,7 @@ async function commitOutcomes(out: Outcomes): Promise<{ removed: OtherItem[]; re
         await pushChange({ id: w.id, status: 'live', ts: now, community: w.community })
     }
     if (newlyReapproved.length) await removeNotifiedIds(newlyReapproved.map(w => w.id))
-    setUnseenBadge(await getUnseenCount())
+    await refreshBadge()
     const notified = new Set(await getNotifiedIds())
     const toNotify = newlyRemoved.map(x => x.w).filter(w => !notified.has(w.id))
     if (toNotify.length) await addNotifiedIds(toNotify.map(w => w.id))

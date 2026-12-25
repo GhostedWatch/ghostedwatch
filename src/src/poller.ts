@@ -28,6 +28,7 @@ import {
     setRemovedAudit,
     noteAuditAttempt,
     unrecordRemoval,
+    noteNoAnswer,
     type OwnItem,
 } from './storage'
 
@@ -95,7 +96,9 @@ export async function runCycle(): Promise<{
 
     // 1) poll your profile (paged through your whole history on the first run, and
     //    through its first DEEP_PAGES pages every 6 hours)
+    // (posting while the pages are read shifts an item onto the next one: it counts once)
     const items: ProfileComment[] = []
+    const read = new Set<number>()
     let firstPage = 0 // how many of `items` came from page 1
     let postsSeen = 0
     let commentsSeen = 0
@@ -121,7 +124,9 @@ export async function runCycle(): Promise<{
         for (const r of raw) {
             if (isCommentRaw(r)) commentsSeen++
             else postsSeen++
-            if (r.id && r.uuid) items.push(normalizeProfileComment(r))
+            if (!r.id || !r.uuid || read.has(r.id)) continue
+            read.add(r.id)
+            items.push({ ...normalizeProfileComment(r), account: user })
         }
         if (page === 0) firstPage = items.length
         if (!data?.has_more_entries) break
@@ -131,7 +136,10 @@ export async function runCycle(): Promise<{
     // checked, so nothing is recorded: no "last checked", and the one-time history scan
     // stays due for the next cycle. A scan that fails part-way still counts as done, so
     // a page that keeps failing can't make every cycle walk the history again.
-    if (!answered) return null
+    if (!answered) {
+        await noteNoAnswer().catch(() => {}) // the popup says since when
+        return null
+    }
     if (backfill || deep) {
         note(`${backfill ? 'history scan' : 'read further back'}: ${pages} page${pages === 1 ? '' : 's'}, ${items.length} items`)
     }
@@ -145,17 +153,14 @@ export async function runCycle(): Promise<{
     let reapproved: OwnItem[]
     if (backfill) {
         // the history scan confirms on first sight
-        ;({ removed, reapproved } = await processProfileComments(items, 1, true))
+        ;({ removed, reapproved } = await processProfileComments(items, 1, 'first check'))
     } else {
         // Page 1, read every check, takes the usual confirmation. The pages after it are
         // read only every 6 hours, so there one sighting confirms a removal or a
         // re-approval, and a removal found there is marked as found by a scan (when it
-        // happened is known only to within those hours). An item that shifted from page 1
-        // onto page 2 while the pages were read counts once.
-        const first = items.slice(0, firstPage)
-        const onFirst = new Set(first.map(i => i.id))
-        const later = items.slice(firstPage).filter(i => !onFirst.has(i.id))
-        ;({ removed, reapproved } = await processProfileComments(first))
+        // happened is known only to within those hours).
+        const later = items.slice(firstPage)
+        ;({ removed, reapproved } = await processProfileComments(items.slice(0, firstPage)))
         try {
             if (later.length) {
                 const b = await processProfileComments(later, 1, true, 1)
@@ -184,7 +189,7 @@ export async function runCycle(): Promise<{
     // Steps 2 and 3 are best-effort too.
     // 2) recover text for removed comments we never captured (author view)
     try {
-        for (const id of await getRemovedMissingTextIds()) {
+        for (const id of await getRemovedMissingTextIds(user)) {
             let text = ''
             try {
                 const d = await apiGet<{ comments?: Array<{ id: number; raw_content?: string; content?: string }> }>(

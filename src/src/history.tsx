@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { getRemoved, getLastOrigin, type RemovedRecord } from './storage'
+import { foundTime, getRemoved, getLogin, isOwnRecord, type Login, type RemovedRecord } from './storage'
 import { RemovedItemView } from './RemovedItemView'
 import { EyeMark } from './Ghost'
 
@@ -8,17 +8,19 @@ type Filter = 'all' | 'yours' | 'others'
 
 function HistoryPage() {
     const [removed, setRemoved] = useState<RemovedRecord[]>([])
-    const [origin, setOrigin] = useState<string>()
+    const [login, setLogin] = useState<Login>()
     const [filter, setFilter] = useState<Filter>('all')
 
     useEffect(() => {
-        getRemoved().then(map => setRemoved(Object.values(map).sort((a, b) => b.observed_utc - a.observed_utc)))
-        getLastOrigin().then(setOrigin)
+        Promise.all([getRemoved(), getLogin()]).then(([map, l]) => {
+            setLogin(l)
+            setRemoved(Object.values(map).sort((a, b) => foundTime(b) - foundTime(a)))
+        })
     }, [])
 
-    const shown = removed.filter(r =>
-        filter === 'all' ? true : filter === 'others' ? r.source === 'other' : r.source !== 'other',
-    )
+    // yours as the popup and the pages count them: one a watch found first is yours too
+    const own = (r: RemovedRecord) => isOwnRecord(r, login?.user)
+    const shown = removed.filter(r => (filter === 'all' ? true : own(r) === (filter === 'yours')))
 
     return (
         <div>
@@ -46,7 +48,9 @@ function HistoryPage() {
                         {removed.length === 0 ? 'Nothing detected yet.' : 'Nothing matches this filter.'}
                     </div>
                 ) : (
-                    shown.map(rec => <RemovedItemView key={rec.id} rec={rec} origin={origin} linkLabel="Permalink" />)
+                    shown.map(rec => (
+                        <RemovedItemView key={rec.id} rec={rec} own={own(rec)} origin={login?.origin} linkLabel="Permalink" />
+                    ))
                 )}
             </div>
         </div>

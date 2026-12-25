@@ -514,7 +514,7 @@ describe('the switch and Clear', () => {
             ok: true,
             comments: 0,
             bytes: 0,
-            settings: { on: false, days: 7, resetAt: 0, answered: false },
+            settings: { on: false, days: 30, resetAt: 0, picked: false },
         })
         expect(await send({ action: ARCHIVE_CLEAR }, fromOptions())).toEqual({ ok: true })
         await pruneArchiveDaily()
@@ -523,12 +523,12 @@ describe('the switch and Clear', () => {
         expect(store.local[ARCHIVE_SETTINGS_KEY]).toBeUndefined()
     })
 
-    it('takes only a listed number of days, notes the invite answered, and sets the reset time when turned off', async () => {
-        const set = (changes: Record<string, unknown>) => send({ action: ARCHIVE_SET, ...changes }, fromOptions())
-        expect(await set({ answered: true })).toMatchObject({ settings: { on: false, answered: true, resetAt: 0 } })
-        expect(await set({ days: 30 })).toMatchObject({ settings: { days: 30 } })
-        expect(await set({ days: 45 })).toMatchObject({ settings: { days: 30 } })
-        expect(await set({ days: '90' })).toMatchObject({ settings: { days: 30 } })
+    const set = (changes: Record<string, unknown>) => send({ action: ARCHIVE_SET, ...changes }, fromOptions())
+
+    it('takes only a listed number of days, and sets the reset time when turned off', async () => {
+        expect(await set({ days: 90 })).toMatchObject({ settings: { days: 90 } })
+        expect(await set({ days: 45 })).toMatchObject({ settings: { days: 90 } })
+        expect(await set({ days: '30' })).toMatchObject({ settings: { days: 90 } })
         expect(await set({ on: 'yes' })).toMatchObject({ settings: { on: false } })
         expect(await set({ on: true })).toMatchObject({ settings: { on: true, resetAt: 0 } })
         const before = Date.now()
@@ -536,6 +536,38 @@ describe('the switch and Clear', () => {
         expect(off.settings.on).toBe(false)
         expect(off.settings.resetAt).toBeGreaterThanOrEqual(before)
         expect(await getArchiveSettings()).toEqual(off.settings)
+    })
+
+    // What 0.0.10 and before stored, which kept copies 7 days unless you picked 30 or 90
+    const stored = async (settings: Record<string, unknown>) => {
+        store.local[ARCHIVE_SETTINGS_KEY] = settings
+        return (await getArchiveSettings()).days
+    }
+
+    it('keeps copies 30 days for whoever turns them on from now on', async () => {
+        expect(await set({ on: true })).toMatchObject({ settings: { on: true, days: 30 } })
+        // The invite was turned down, so they were never on
+        expect(await stored({ on: false, days: 7, resetAt: 0, answered: true })).toBe(30)
+        expect(await set({ on: true })).toMatchObject({ settings: { on: true, days: 30 } })
+        // They were on, and off again
+        expect(await stored({ on: false, days: 7, resetAt: 5, answered: true })).toBe(7)
+        expect(await set({ on: true })).toMatchObject({ settings: { on: true, days: 30 } })
+    })
+
+    it('leaves copies that are on already at the days they had', async () => {
+        expect(await stored({ on: true, days: 7, resetAt: 0, answered: true })).toBe(7)
+        expect(await set({ on: true })).toMatchObject({ settings: { days: 7 } })
+        expect(await stored({ on: true })).toBe(7)
+        expect(await stored({ on: true, days: 90, resetAt: 0, answered: true })).toBe(90)
+    })
+
+    it('goes on with the days you picked, also after they were off for a while', async () => {
+        await set({ on: true })
+        await set({ days: 7 })
+        await set({ on: false })
+        expect(await set({ on: true })).toMatchObject({ settings: { on: true, days: 7 } })
+        expect(await stored({ on: false, days: 90, resetAt: 5, answered: true })).toBe(90)
+        expect(await set({ on: true })).toMatchObject({ settings: { on: true, days: 90 } })
     })
 
     it('tells .win tabs in this browser’s own windows when it’s turned on, off or cleared', async () => {
@@ -692,11 +724,11 @@ describe('the daily prune and its line', () => {
     it('prunes once a day, past the days kept, and keeps pruning while off', async () => {
         await turnOn()
         const t0 = Date.now()
-        await keepComments([comment(1, { seen: t0 - 8 * DAY }), comment(2, { seen: t0 - DAY })])
+        await keepComments([comment(1, { seen: t0 - 31 * DAY }), comment(2, { seen: t0 - 28 * DAY })])
         await pruneArchiveDaily(t0)
         expect(await usage()).toBe(1)
         await send({ action: ARCHIVE_SET, on: false }, fromOptions())
-        await keepComments([comment(3, { seen: t0 - 8 * DAY })])
+        await keepComments([comment(3, { seen: t0 - 31 * DAY })])
         await pruneArchiveDaily(t0 + 60 * MINUTE)
         expect(await usage()).toBe(2)
         await pruneArchiveDaily(t0 + DAY)

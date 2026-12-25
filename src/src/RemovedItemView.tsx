@@ -1,8 +1,8 @@
 import React from 'react'
 import type { RemovedRecord } from './storage'
-import { displayStatus, statusLabel } from './ui-common'
+import { displayStatus, foundAndPosted, statusLabel } from './ui-common'
 import { permalink } from './common'
-import { prettyAgo, prettyDuration, fullTimestamp } from './time'
+import { prettyAgo, prettyDuration, fullTimestamp, postedOn } from './time'
 import { Tooltip } from './Tooltip'
 import { downloadCard } from './card'
 import { removalSourceLabel, removalSourceTooltip } from './removal-sources'
@@ -15,19 +15,21 @@ const commUrl = (origin: string | undefined, name: string) => `${origin || 'http
 // removed-by / observed details and the Permalink · Save image actions.
 export function RemovedItemView({
     rec,
+    own,
     linkLabel,
     origin,
 }: {
     rec: RemovedRecord
+    own: boolean // your own content, not someone else's you watch
     linkLabel: string
     origin?: string // the .win origin the user is active on; falls back to the default
 }) {
     const isPost = rec.type === 'post'
     const reapproved = !!rec.reapproved_utc
-    const other = rec.source === 'other' // someone else's content the user watched
+    const other = !own
+    const whose = rec.author || rec.account
     const cls = displayStatus(rec)
     const kind = isPost ? 'post' : 'comment'
-    const observed = `observed ${fullTimestamp(rec.observed_utc)}${rec.created ? ` · posted ${fullTimestamp(rec.created)}` : ''}`
     return (
         <div className={`hcard ${cls}`}>
             <div className="hcard-bar" />
@@ -39,11 +41,11 @@ export function RemovedItemView({
                         {other ? (
                             <>
                                 {kind}
-                                {rec.author ? (
+                                {whose ? (
                                     <>
                                         {' by '}
-                                        <a href={userUrl(origin, rec.author)} target="_blank" rel="noreferrer">
-                                            {rec.author}
+                                        <a href={userUrl(origin, whose)} target="_blank" rel="noreferrer">
+                                            {whose}
                                         </a>
                                     </>
                                 ) : null}
@@ -72,7 +74,7 @@ export function RemovedItemView({
                             rec.text
                         ) : rec.status === 'deleted' ? (
                             <em className="muted">(deleted by its author)</em>
-                        ) : rec.text_loading ? (
+                        ) : own && rec.text_loading ? (
                             <em className="muted">loading the text you posted…</em>
                         ) : (
                             <em className="muted">(text unavailable)</em>
@@ -89,12 +91,16 @@ export function RemovedItemView({
                             </Tooltip>
                         </span>
                     ) : null}
-                    <Tooltip text={observed}>
-                        observed {prettyAgo(rec.observed_utc)}
-                        {/* a history-scan find was removed some unknown time before the scan */}
-                        {rec.created && !rec.backfill
-                            ? ` · ${prettyDuration(rec.observed_utc - rec.created)} after posting`
-                            : ''}
+                    <Tooltip text={foundAndPosted(rec)}>
+                        {/* one a read of older pages found was removed at some unknown time
+                            before it, so when it was posted leads */}
+                        {rec.backfill
+                            ? `${rec.created ? `posted ${postedOn(rec.created)} · ` : ''}found ${
+                                  rec.first_check ? 'on the first check' : prettyAgo(rec.observed_utc)
+                              }`
+                            : `observed ${prettyAgo(rec.observed_utc)}${
+                                  rec.created ? ` · ${prettyDuration(rec.observed_utc - rec.created)} after posting` : ''
+                              }`}
                     </Tooltip>
                     {reapproved ? (
                         <span>

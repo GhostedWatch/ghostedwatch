@@ -132,4 +132,8 @@ describe('export', () => {
         const recs = [rec({ id: 1 }), rec({ id: 2, source: 'other' })]
         expect(JSON.parse(toJSON(recs))).toEqual(recs)
     })
+    it('neither file has the account that yours are noted with', () => {
+        const yours = [rec({ id: 1, account: 'my_name' })]
+        expect(toJSON(yours) + toCSV(yours)).not.toContain('my_name')
+    })
 })

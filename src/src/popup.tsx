@@ -1,22 +1,14 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import {
-    getRemoved,
-    getOwnItems,
-    getLastOrigin,
-    getLastCheck,
-    getArchiveSettings,
-    type ArchiveSettings,
-    type RemovedRecord,
-} from './storage'
-import { displayStatus, sendMessage } from './ui-common'
-import { permalink } from './common'
-import { winDomainOf, HOME_COMMUNITY } from './constants'
+import { isOwnRecord, type RemovedRecord } from './storage'
+import { displayStatus, foundAndPosted, sendMessage } from './ui-common'
+import { DEFAULT_ORIGIN, permalink } from './common'
+import { hostOf, siteName, winDomainOf, HOME_COMMUNITY } from './constants'
 import api from './api'
-import { prettyAgo } from './time'
 import { EyeMark } from './Ghost'
 import { reportProblem } from './report'
-import { ARCHIVE_INVITE_TEXT, ARCHIVE_SET } from './archive-messages'
+import { MAX_ROWS, ownStatus, popupRows, rowLabel, rowTime, type OwnStatus } from './status'
+import { useChecked, useNow } from './use-checked'
 
 // Parse the active .win tab's URL into a watchable user or community feed, if any.
 type Page = { kind: 'user' | 'feed'; name: string }
@@ -48,13 +40,16 @@ const pageLabel = (p: Page) => (p.kind === 'user' ? `u/${p.name}` : `c/${p.name}
 const openPage = (file: string) => api.tabs.create({ url: api.runtime.getURL(file), active: true })
 
 // A compact, scannable removal row (the popup keeps it terse; the history page has full detail).
-function RemovedRow({ rec, origin }: { rec: RemovedRecord; origin?: string }) {
-    const reapproved = !!rec.reapproved_utc
-    const cls = displayStatus(rec)
-    const isPost = rec.type === 'post'
+function RemovedRow({ rec, own, origin, now }: { rec: RemovedRecord; own: boolean; origin: string; now: number }) {
+    const deleted = rec.status === 'deleted'
+    const words = deleted ? '(words not kept)' : rec.type === 'post' ? rec.title : rec.text
+    const whose = own ? '' : rec.author || rec.account
+    // (another account's text is asked for once that one is back)
+    const noWords =
+        rec.type === 'post' ? '(title unavailable)' : own && rec.text_loading ? 'loading the text you posted…' : '(text unavailable)'
     return (
         <a
-            className={`gw-rrow ${cls}`}
+            className={`gw-rrow ${deleted ? 'deleted' : displayStatus(rec)}`}
             href={permalink(rec.post_uuid, rec.uuid, rec.type, origin)}
             target="_blank"
             rel="noreferrer"
@@ -62,239 +57,89 @@ function RemovedRow({ rec, origin }: { rec: RemovedRecord; origin?: string }) {
             <div className="gw-rrow-bar" />
             <div className="gw-rrow-main">
                 <div className="gw-rrow-head">
-                    <span className="gw-rrow-kind">{isPost ? 'Post' : 'Comment'}</span>
+                    <span className="gw-rrow-kind">{rowLabel(rec)}</span>
                     <span className="gw-rrow-sub">c/{rec.community}</span>
-                    <span className="gw-rrow-ago">{prettyAgo(rec.observed_utc)}</span>
+                    <span className="gw-rrow-ago" title={foundAndPosted(rec)}>
+                        {rowTime(rec, now)}
+                    </span>
                 </div>
                 <div className="gw-rrow-txt">
-                    {rec.status === 'deleted'
-                        ? '(deleted by its author)'
-                        : isPost
-                          ? rec.title || '(title unavailable)'
-                          : rec.text || '(text unavailable)'}
+                    {whose ? <b>{whose}: </b> : null}
+                    {words || noWords}
                 </div>
             </div>
         </a>
     )
 }
 
-function Popup() {
-    const [removed, setRemoved] = useState<RemovedRecord[]>([])
-    const [trackedCount, setTrackedCount] = useState(0)
-    const [checking, setChecking] = useState(false)
-    const [auth, setAuth] = useState<{ connected: boolean; user: string } | null>(null)
-    const [origin, setOrigin] = useState<string>()
-    const [sources, setSources] = useState<string[]>([])
-    const [page, setPage] = useState<Page | null>(null)
-    const [lastCheck, setLastCheck] = useState<number | undefined>()
-    const [archive, setArchive] = useState<ArchiveSettings | null>(null)
-    const [archiveTurnedOn, setArchiveTurnedOn] = useState(false)
-
-    const loadSources = async () => setSources(((await sendMessage({ action: 'list-other' }))?.sources as string[]) || [])
-
-    const load = async () => {
-        const map = await getRemoved()
-        setRemoved(Object.values(map).sort((a, b) => b.observed_utc - a.observed_utc))
-        setTrackedCount(Object.keys(await getOwnItems()).length)
-        setAuth(await sendMessage({ action: 'get-auth-status' }))
-        setLastCheck(await getLastCheck())
-        setOrigin(await getLastOrigin())
-        await loadSources()
-        setArchive(await getArchiveSettings().catch(() => null))
-        const [tab] = await api.tabs.query({ active: true, currentWindow: true })
-        setPage(parsePage(tab?.url))
-    }
-
-    // The personal archive's invite, until it's answered. The background writes the
-    // answer; "Not now" only marks it answered.
-    const answerInvite = async (on: boolean) => {
-        const answer = await sendMessage<{ ok: boolean; settings?: ArchiveSettings } | undefined>(
-            on ? { action: ARCHIVE_SET, on: true } : { action: ARCHIVE_SET, answered: true },
-        ).catch(() => undefined)
-        if (!answer?.ok || !answer.settings) return
-        setArchive(answer.settings)
-        setArchiveTurnedOn(on && answer.settings.on)
-    }
-
-    const watchSource = async (p: Page) => {
-        await sendMessage({ action: 'watch-source', kind: p.kind, name: p.name })
-        await loadSources()
-    }
-    const unwatchSource = async (key: string) => {
-        await sendMessage({ action: 'unwatch-source', key })
-        await loadSources()
-    }
-
-    useEffect(() => {
-        // opening the popup counts as seeing them: clear unseen + the badge
-        load().then(() => sendMessage({ action: 'mark-seen' }))
-    }, [])
-
-    const checkNow = async () => {
-        setChecking(true)
-        await sendMessage({ action: 'check-now' })
-        setTimeout(() => load().then(() => setChecking(false)), 1500)
-    }
-    const reconnect = async () => {
-        await sendMessage({ action: 'reconnect' })
-        setTimeout(load, 2000) // re-capture happens in the .win tab; re-check shortly
-    }
-
-    // --- derive the single status state ---
-    const ownRemoved = removed.filter(r => r.source !== 'other' && !r.reapproved_utc)
-    const hidden = ownRemoved.filter(r => r.hidden).length
-    const connected = !!auth?.connected
-    const state: 'alarm' | 'clear' | 'disconnected' = !connected
-        ? 'disconnected'
-        : ownRemoved.length > 0
-          ? 'alarm'
-          : 'clear'
-
-    let statusIcon: string
-    let statusText: string
-    if (state === 'disconnected') {
-        statusIcon = '⊘'
-        statusText = 'Disconnected — open a .win site and log in to resume watching.'
-    } else if (state === 'alarm') {
-        const n = ownRemoved.length
-        statusIcon = '⚠'
-        statusText = `${n} of your recent ${n === 1 ? 'post/comment is' : 'posts/comments are'} currently removed${
-            hidden > 0 ? ` — ${hidden} hidden from others entirely` : ''
-        }.`
-    } else {
-        statusIcon = '✓'
-        statusText = 'All clear — none of your recent posts or comments are removed.'
-    }
-
-    const watchingPage = page && sources.includes(keyOf(page))
-    const visibleRemoved = removed.slice(0, 6)
-
-    const nav: { label: string; icon: string; go: () => void }[] = [
-        { label: 'History', icon: '≡', go: () => openPage('src/history.html') },
-        { label: 'Insights', icon: '◔', go: () => openPage('src/insights.html') },
-        { label: 'Watching', icon: '☆', go: () => openPage('src/manage.html') },
-        { label: 'Options', icon: '⚙', go: () => api.runtime.openOptionsPage() },
-    ]
-
+// "Yours" or "Others you watch", and how many of them the icon's number was about
+function Group({ label, fresh, children }: { label: string; fresh: number; children: React.ReactNode }) {
     return (
-        <div className="gw-pop">
-            <div className="gw-head">
-                <EyeMark size={22} />
-                <div className="gw-head-id">
-                    <div className="gw-head-title">GhostedWatch</div>
-                    <div className="gw-head-sub">
-                        {connected ? (auth?.user ? `u/${auth.user}` : 'connected') : 'not connected'}
-                    </div>
+        <>
+            {label ? (
+                <h2 className="gw-grp">
+                    {label}
+                    {fresh > 0 ? <span className="gw-grp-new"> {fresh} new</span> : null}
+                </h2>
+            ) : null}
+            {children}
+        </>
+    )
+}
+
+// The page the popup opened over: watch that person or community, or stop
+function PageRow({ page, watching, note, onClick }: { page: Page; watching: boolean; note: string; onClick: () => void }) {
+    return (
+        <div className={`gw-ctx${watching ? ' watching' : ''}`}>
+            <div className="gw-ctx-main">
+                <div className="gw-ctx-name">{pageLabel(page)}</div>
+                <div className="gw-ctx-note">{note}</div>
+            </div>
+            <button onClick={onClick}>{watching ? 'Unwatch' : 'Watch'}</button>
+        </div>
+    )
+}
+const pageNote = (page: Page, watching: boolean, loggedIn: boolean): string => {
+    if (watching) return page.kind === 'user' ? 'Watching their posts and comments.' : 'Watching its new posts.'
+    if (!loggedIn) return 'Watching others needs no login.'
+    return page.kind === 'user'
+        ? 'Alerts you when a post or comment of theirs is removed.'
+        : 'Alerts you when a new post is removed.'
+}
+
+// The band under the name: what was checked, and what that found
+function StatusBand({ band, title, text }: OwnStatus) {
+    return (
+        <div className={`gw-status ${band}`}>
+            {band === 'start' ? null : (
+                <div className="gw-status-ico" aria-hidden="true">
+                    {band === 'ok' ? '✓' : '⚠'}
                 </div>
-                <button className="gw-iconbtn" title="Check now" onClick={checkNow} disabled={checking || !connected}>
-                    {checking ? '…' : '⟳'}
-                </button>
-                <button className="gw-iconbtn" title="Settings" onClick={() => api.runtime.openOptionsPage()}>
-                    ⚙
-                </button>
+            )}
+            <div>
+                <h1 className="gw-status-title">{title}</h1>
+                {text ? <p className="gw-status-txt">{text}</p> : null}
             </div>
+        </div>
+    )
+}
 
-            <div className={`gw-status ${state}`}>
-                <div className="gw-status-ico">{statusIcon}</div>
-                <div className="gw-status-txt">{statusText}</div>
-            </div>
-
-            <div className="gw-body">
-                {state === 'disconnected' && (
-                    <button className="gw-reconnect" onClick={reconnect}>
-                        Reconnect
-                    </button>
-                )}
-
-                {visibleRemoved.map(rec => (
-                    <RemovedRow key={rec.id} rec={rec} origin={origin} />
-                ))}
-                {removed.length > visibleRemoved.length && (
-                    <a className="gw-more" href="#" onClick={() => openPage('src/history.html')}>
-                        View all {removed.length} removals →
-                    </a>
-                )}
-
-                {connected && removed.length === 0 && (
-                    <div className="gw-clear-card">
-                        <EyeMark size={34} />
-                        <div style={{ flex: 1 }}>
-                            <div className="gw-clear-title">
-                                Watching {trackedCount} of your item{trackedCount === 1 ? '' : 's'}
-                                {sources.length > 0 ? ` · ${sources.length} user${sources.length === 1 ? '' : 's'}/feeds` : ''}
-                            </div>
-                            <div className="gw-clear-sub">
-                                {lastCheck ? `Last checked ${prettyAgo(lastCheck)}` : 'Watching in the background'} · nothing
-                                removed
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {page &&
-                    (watchingPage ? (
-                        <div className="gw-watch-ctx watching">
-                            <div className="gw-watch-ctx-main">
-                                <div className="gw-watch-ctx-title">
-                                    ✓ Watching {page.kind === 'user' ? 'this user' : 'this community'}
-                                </div>
-                                <div className="gw-watch-ctx-name">{pageLabel(page)}</div>
-                                <div className="gw-watch-ctx-note">
-                                    {page.kind === 'user'
-                                        ? "We check this user's posts & comments and alert you when any is removed."
-                                        : 'We check this community’s new feed and alert you when a post is removed.'}
-                                </div>
-                            </div>
-                            <button className="gw-ctx-off" onClick={() => unwatchSource(keyOf(page))}>
-                                Unwatch
-                            </button>
-                        </div>
-                    ) : (
-                        <div className="gw-watch-ctx">
-                            <div className="gw-watch-ctx-main">
-                                <div className="gw-watch-ctx-title">
-                                    Watch {page.kind === 'user' ? 'this user' : 'this community'}
-                                </div>
-                                <div className="gw-watch-ctx-name">{pageLabel(page)}</div>
-                                <div className="gw-watch-ctx-note">
-                                    {page.kind === 'user'
-                                        ? "Get alerted when any of this user's posts or comments is removed."
-                                        : 'Get alerted when a post in this community’s new feed is removed.'}
-                                </div>
-                            </div>
-                            <button onClick={() => watchSource(page)}>
-                                {page.kind === 'user' ? 'Watch user' : 'Watch new'}
-                            </button>
-                        </div>
-                    ))}
-
-                {archive && !archive.on && !archive.answered && (
-                    <div className="gw-invite">
-                        <div className="gw-invite-title">Keep a private copy of comments you read?</div>
-                        <div className="gw-invite-note">{ARCHIVE_INVITE_TEXT}</div>
-                        <div className="gw-invite-actions">
-                            <button onClick={() => answerInvite(true)}>Turn on</button>
-                            <button className="gw-invite-later" onClick={() => answerInvite(false)}>
-                                Not now
-                            </button>
-                        </div>
-                    </div>
-                )}
-                {archiveTurnedOn && archive && (
-                    <div className="gw-invite done">
-                        <div className="gw-invite-title">✓ Your personal archive is on</div>
-                        <div className="gw-invite-note">
-                            Copies are kept for {archive.days} days after you last see them. Change that, or clear
-                            them, in Options.
-                        </div>
-                    </div>
-                )}
-            </div>
-
+const NAV: { label: string; icon: string; go: () => void }[] = [
+    { label: 'History', icon: '≡', go: () => openPage('src/history.html') },
+    { label: 'Insights', icon: '◔', go: () => openPage('src/insights.html') },
+    { label: 'Watching', icon: '☆', go: () => openPage('src/manage.html') },
+    { label: 'Options', icon: '⚙', go: () => api.runtime.openOptionsPage() },
+]
+// The buttons at the bottom, there in every state
+function Buttons() {
+    return (
+        <>
             <div className="gw-nav">
-                {nav.map(n => (
+                {NAV.map(n => (
                     <button key={n.label} className="gw-nav-btn" onClick={n.go}>
-                        <span className="gw-nav-ico">{n.icon}</span>
+                        <span className="gw-nav-ico" aria-hidden="true">
+                            {n.icon}
+                        </span>
                         <span className="gw-nav-lbl">{n.label}</span>
                     </button>
                 ))}
@@ -304,6 +149,177 @@ function Popup() {
                     Report a problem
                 </button>
             </div>
+        </>
+    )
+}
+
+function Unreadable() {
+    return (
+        <div className="gw-pop">
+            <div className="gw-head">
+                <EyeMark size={22} />
+                <div className="gw-head-id">
+                    <div className="gw-head-title">GhostedWatch</div>
+                </div>
+            </div>
+            <StatusBand
+                band="warn"
+                title="GhostedWatch can't read what it saved."
+                text="It may not be checking anything. Restarting the browser may help."
+            />
+            <Buttons />
+        </div>
+    )
+}
+
+// Browsers show no more than this of a popup. While that isn't enough (with the login button,
+// say, or on a computer that draws letters taller), the popup lists one removal fewer, so its
+// buttons stay in sight. One always stays listed.
+const MAX_HEIGHT = 600
+function useFewerRows(box: React.RefObject<HTMLDivElement | null>): number {
+    const [fewer, setFewer] = useState(0)
+    useLayoutEffect(() => {
+        if (fewer < MAX_ROWS - 1 && box.current && box.current.offsetHeight > MAX_HEIGHT) setFewer(fewer + 1)
+    })
+    return fewer
+}
+
+function Popup() {
+    const read = useChecked()
+    const checked = read === 'unreadable' ? null : read
+    const now = useNow()
+    const [watched, setWatched] = useState<{ sources: string[]; any: boolean } | null>(null)
+    const [tab, setTab] = useState<{ page: Page | null; origin: string } | null>(null)
+    const [checking, setChecking] = useState(false)
+
+    const loadWatched = () =>
+        sendMessage<{ ids?: number[]; sources?: string[] } | undefined>({ action: 'list-other' })
+            .catch(() => undefined)
+            .then(a => {
+                const sources = a?.sources || []
+                setWatched({ sources, any: sources.length + (a?.ids?.length || 0) > 0 })
+            })
+    useEffect(() => {
+        loadWatched()
+        api.tabs
+            .query({ active: true, currentWindow: true })
+            .then(([t]) => setTab({ page: parsePage(t?.url), origin: winDomainOf(hostOf(t?.url)) ? new URL(t!.url!).origin : '' }))
+            .catch(() => setTab({ page: null, origin: '' }))
+    }, [])
+
+    // Opening the popup counts as seeing them, so the icon's number goes. Which ones were
+    // new is kept here, to list them first.
+    const fresh = useRef(new Set<number>()).current
+    const unseen = checked?.removed.filter(r => r.unseen) || []
+    for (const r of unseen) fresh.add(r.id)
+    const loaded = checked !== null
+    useEffect(() => {
+        if (loaded) sendMessage({ action: 'mark-seen' }).catch(() => {})
+    }, [loaded, unseen.length > 0])
+    const box = useRef<HTMLDivElement>(null)
+    const fewer = useFewerRows(box)
+
+    if (read === 'unreadable') return <Unreadable />
+    // Nothing is said until it's known, so no wrong state flashes by
+    if (!checked || !watched || !tab) return <div className="gw-pop" />
+
+    const { login } = checked
+    const status = ownStatus(checked, watched.any, now)
+    const isNew = (r: RemovedRecord) => fresh.has(r.id)
+    const { yours, others } = popupRows(checked.removed, login.user, isNew, MAX_ROWS - fewer)
+    // (what the first check found isn't new, as the status says)
+    const newOnes = checked.removed.filter(r => isNew(r) && !r.first_check)
+    const newYours = newOnes.filter(r => isOwnRecord(r, login.user)).length
+    const row = (own: boolean) => (rec: RemovedRecord) => (
+        <RemovedRow key={rec.id} rec={rec} own={own} origin={login.origin} now={now} />
+    )
+
+    const checkNow = async () => {
+        setChecking(true)
+        await sendMessage({ action: 'check-now' }).catch(() => {})
+        setTimeout(() => setChecking(false), 1500)
+    }
+    // Where to log in: the site whose login was lost, or for a first login the site the
+    // popup opened over, if it's one. The click always ends on that site's page.
+    const site = login.state === 'lost' ? login.origin : tab.origin || DEFAULT_ORIGIN
+    const onSite = !!tab.origin && siteName(tab.origin) === siteName(site)
+    const goLogIn = async () => {
+        await sendMessage({ action: 'open-site', origin: site }).catch(() => {})
+        window.close()
+    }
+    const watchPage = async (page: Page, watching: boolean) => {
+        await sendMessage(
+            watching
+                ? { action: 'unwatch-source', key: keyOf(page) }
+                : { action: 'watch-source', kind: page.kind, name: page.name },
+        )
+        await loadWatched()
+    }
+    const pageWatched = !!tab.page && watched.sources.includes(keyOf(tab.page))
+
+    return (
+        <div className="gw-pop" ref={box}>
+            <div className="gw-head">
+                <EyeMark size={22} />
+                <div className="gw-head-id">
+                    <div className="gw-head-title">GhostedWatch</div>
+                    <div className="gw-head-sub">
+                        {login.state === 'in' ? `u/${login.user}` : login.state === 'lost' ? 'Logged out' : 'Not logged in yet'}
+                    </div>
+                </div>
+                {login.state === 'in' && (checked.firstCheckDone || checked.noAnswerSince > 0) ? (
+                    <button className="gw-iconbtn" title="Check now" aria-label="Check now" onClick={checkNow} disabled={checking}>
+                        {checking ? '…' : '⟳'}
+                    </button>
+                ) : null}
+                <button className="gw-iconbtn" title="Options" aria-label="Options" onClick={() => api.runtime.openOptionsPage()}>
+                    ⚙
+                </button>
+            </div>
+
+            <StatusBand {...status} />
+
+            <div className="gw-body">
+                {login.state === 'in' ? null : (
+                    <>
+                        <button className="gw-cta" onClick={goLogIn}>
+                            {login.state === 'lost' || onSite ? `Log in on ${siteName(site)}` : `Open ${siteName(site)} to log in`}
+                        </button>
+                        <p className="gw-login-note">
+                            {onSite ? "Use the site's own login button. It connects by itself." : 'It connects by itself.'}
+                        </p>
+                    </>
+                )}
+
+                {yours.length > 0 ? (
+                    // With one group there's no need to say whose they are, but a "!" on the
+                    // icon hid the number of new ones
+                    <Group label={others.length > 0 || (login.state === 'lost' && newYours > 0) ? 'Yours' : ''} fresh={newYours}>
+                        {yours.map(row(true))}
+                    </Group>
+                ) : null}
+                {others.length > 0 ? (
+                    <Group label="Others you watch" fresh={newOnes.length - newYours}>
+                        {others.map(row(false))}
+                    </Group>
+                ) : null}
+                {checked.removed.length > yours.length + others.length ? (
+                    <button className="gw-more gw-link" onClick={() => openPage('src/history.html')}>
+                        See all {checked.removed.length} in History
+                    </button>
+                ) : null}
+
+                {tab.page ? (
+                    <PageRow
+                        page={tab.page}
+                        watching={pageWatched}
+                        note={pageNote(tab.page, pageWatched, login.state === 'in')}
+                        onClick={() => watchPage(tab.page!, pageWatched)}
+                    />
+                ) : null}
+            </div>
+
+            <Buttons />
         </div>
     )
 }

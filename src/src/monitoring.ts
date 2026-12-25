@@ -5,18 +5,18 @@ import {
     getRemoved,
     addRemovedRecord,
     markReapproved,
-    fillRemovedSources,
+    fillRemoved,
     getNotifiedIds,
     addNotifiedIds,
     removeNotifiedIds,
     pushChange,
     setLastCheck,
-    getUnseenCount,
     REMOVAL_CONFIRM_THRESHOLD,
     REAPPROVAL_CONFIRM_THRESHOLD,
     type OwnItem,
 } from './storage'
-import { setUnseenBadge, permalink } from './common'
+import { permalink } from './common'
+import { refreshBadge } from './login'
 
 // The shared anti-flap core, used for both your own content and watched comments.
 // It folds one observation (removed or not) into a consecutive-count hysteresis:
@@ -92,6 +92,7 @@ export function applyProfileObservation(
         community: item.community || base.community,
         created: item.created || base.created,
         removal_source: item.removal_source || base.removal_source,
+        ...(item.account && { account: item.account }),
     }
     // keep any text we already have, or take the live text the profile exposes
     if (!next.text && item.text) next.text = item.text
@@ -108,6 +109,7 @@ export function applyProfileObservation(
     next.removal_count = f.next.removal_count
     next.visible_count = f.next.visible_count
     next.recorded = f.next.recorded
+    if (!observedRemoved) delete next.still_public
     return { next, newlyRemoved: f.newlyRemoved, newlyReapproved: f.newlyReapproved }
 }
 
@@ -118,11 +120,12 @@ export function applyProfileObservation(
 // `confirmThreshold` defaults to the usual 2-consecutive-observation confirmation;
 // reads of older pages (the first-run history scan, and the 6-hourly read past page 1)
 // pass 1 so what they find shows at once, and `backfill` so those records are marked as
-// found by a scan. The 6-hourly read also passes a `reapproveThreshold` of 1.
+// found by a scan ('first check' for the first-run one, whose finds aren't news). The
+// 6-hourly read also passes a `reapproveThreshold` of 1.
 export async function processProfileComments(
     items: ProfileComment[],
     confirmThreshold = REMOVAL_CONFIRM_THRESHOLD,
-    backfill = false,
+    backfill: boolean | 'first check' = false,
     reapproveThreshold = REAPPROVAL_CONFIRM_THRESHOLD,
 ): Promise<{ removed: OwnItem[]; reapproved: OwnItem[] }> {
     // Idempotency guard: never re-record/re-notify something already in the removed
@@ -130,6 +133,7 @@ export async function processProfileComments(
     const alreadyRemoved = await getRemoved()
     const newlyRemoved: OwnItem[] = []
     const newlyReapproved: OwnItem[] = []
+    const unlisted: OwnItem[] = []
     await updateOwnItems(map => {
         for (const item of items) {
             if (!item.id) continue
@@ -141,11 +145,17 @@ export async function processProfileComments(
             if (obs.newlyRemoved && (!prevRec || prevRec.reapproved_utc)) newlyRemoved.push(obs.next)
             // a re-approval only matters if there's a recorded removal not already re-approved
             else if (obs.newlyReapproved && prevRec && !prevRec.reapproved_utc) newlyReapproved.push(obs.next)
+            // a removal whose record is missing: the browser closed before it was written,
+            // or a version before 0.0.11 dropped it to make room
+            else if (obs.next.is_removed && obs.next.recorded && !prevRec) unlisted.push(obs.next)
         }
         return trimOwnItems(map)
     })
 
+    const notified = new Set(await getNotifiedIds())
     for (const t of newlyRemoved) await recordRemoval(t, backfill)
+    // when it was removed isn't known, and one that was alerted about isn't new
+    for (const t of unlisted) await recordRemoval(t, backfill || true, !notified.has(t.id))
     const now = Date.now()
     for (const t of newlyReapproved) {
         await markReapproved(t.id, now)
@@ -154,26 +164,24 @@ export async function processProfileComments(
     // re-approval clears the notify-once flag so a future re-removal alerts again
     if (newlyReapproved.length) await removeNotifiedIds(newlyReapproved.map(t => t.id))
 
-    // self-heal: ensure existing removed records carry the removal source
-    const sources: Record<string, string> = {}
-    for (const item of items) if (item.is_removed && item.removal_source) sources[String(item.id)] = item.removal_source
-    await fillRemovedSources(sources)
+    await fillRemoved(items)
     await setLastCheck(now)
-    setUnseenBadge(await getUnseenCount())
+    await refreshBadge()
 
     // Notify removals at most once ever per id, regardless of churn above.
-    const notified = new Set(await getNotifiedIds())
-    const toNotify = newlyRemoved.filter(t => !notified.has(t.id))
+    const toNotify = [...newlyRemoved, ...unlisted].filter(t => !notified.has(t.id))
     if (toNotify.length) await addNotifiedIds(toNotify.map(t => t.id))
     // Re-approvals are naturally once-per-removal-cycle (the state machine resets
     // after firing), so they don't use the persistent notify-once guard.
     return { removed: toNotify, reapproved: newlyReapproved }
 }
 
-async function recordRemoval(t: OwnItem, backfill: boolean): Promise<void> {
+async function recordRemoval(t: OwnItem, backfill: boolean | 'first check', unseen = true): Promise<void> {
     await addRemovedRecord({
-        // found by the first-run history scan: removed some time before it ran
-        ...(backfill ? { backfill: true } : {}),
+        // found by a read of older pages: removed some time before it ran
+        ...(backfill && { backfill: true }),
+        ...(backfill === 'first check' && { first_check: true }),
+        ...(t.account && { account: t.account }),
         id: t.id,
         uuid: t.uuid,
         type: t.type,
@@ -187,7 +195,7 @@ async function recordRemoval(t: OwnItem, backfill: boolean): Promise<void> {
         removal_source: t.removal_source || '',
         created: t.created || 0,
         observed_utc: Date.now(),
-        unseen: true,
+        unseen,
     })
     await pushChange({ id: t.id, status: 'publicly_removed', ts: Date.now(), community: t.community })
 }

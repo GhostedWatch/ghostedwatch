@@ -18,13 +18,13 @@ const watchHow: [string, React.ReactNode][] = [
     [
         'A user',
         <>
-            Open their <code>/u/…</code> page and hit <strong>“Watch user”</strong> in the popup.
+            Open their <code>/u/…</code> page, click the toolbar icon and press <strong>Watch</strong>.
         </>,
     ],
     [
         'A community',
         <>
-            Open the community and hit <strong>“Watch … (new)”</strong> to follow its new feed.
+            Open the community, click the toolbar icon and press <strong>Watch</strong> to follow its new posts.
         </>,
     ],
 ]
@@ -51,7 +51,8 @@ const more: React.ReactNode[] = [
         <strong>Save image</strong> — generate a shareable card of any removal.
     </>,
     <>
-        <strong>Notifications</strong> — one alert per event, or a single digest per check.
+        <strong>Alerts</strong>: yours and others' in separate alerts, one alert for each check, or none. Set it in
+        Options.
     </>,
 ]
 
@@ -90,8 +91,9 @@ function Help() {
                     <div className="help-callout">
                         <div className="help-callout-bar" />
                         <p>
-                            The <strong>status line</strong> at the top of the popup is your quick “am I shadowbanned
-                            right now?” read — it shows whether your recent content is still visible to others.
+                            The <strong>status line</strong> at the top of the popup says how many of your recent
+                            posts and comments are removed, and when they were last checked. A “!” on the toolbar icon
+                            means the site logged you out, so yours aren't being checked until you log in there again.
                         </p>
                     </div>
                 </section>

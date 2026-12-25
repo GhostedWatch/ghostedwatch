@@ -53,6 +53,22 @@ async function recordRemoval() {
 }
 
 describe('processProfileComments', () => {
+    it('writes a removal once, with whose it is', async () => {
+        const names: unknown[] = []
+        const { local } = (globalThis as any).chrome.storage
+        const { set } = local
+        local.set = (values: Record<string, any>) => {
+            if (values.removed) names.push(values.removed['7']?.account)
+            return set(values)
+        }
+        try {
+            await processProfileComments([removedItem({ account: 'me', removal_source: 'communityFilter' })], 1)
+        } finally {
+            local.set = set
+        }
+        expect(names).toEqual(['me'])
+    })
+
     it('notifies once after the confirmation threshold, then never again', async () => {
         // not yet confirmed before the threshold
         for (let i = 0; i < REMOVAL_CONFIRM_THRESHOLD - 1; i++) {

@@ -45,6 +45,37 @@ export function prettyAgo(ms: number): string {
     return prettyDuration(Date.now() - ms) + ' ago'
 }
 
+// The same in its largest unit alone, for the popup's narrow rows: "6h ago".
+export function shortAgo(ms: number, now = Date.now()): string {
+    return `${prettyDuration(now - ms).split(' ')[0]} ago`
+}
+
+// The same in words, for a sentence: "just now", "2 min ago", "3 hours ago", "1 day ago".
+export function agoInWords(ms: number, now = Date.now()): string {
+    const minutes = Math.floor((now - ms) / 60000)
+    if (minutes < 1) return 'just now'
+    if (minutes < 60) return `${minutes} min ago`
+    const hours = Math.floor(minutes / 60)
+    const [n, unit] = hours < 24 ? [hours, 'hour'] : [Math.floor(hours / 24), 'day']
+    return `${n} ${unit}${n === 1 ? '' : 's'} ago`
+}
+
+// A time of day, "2:14 PM", with its date when that isn't today: "Dec 20, 2:14 PM".
+export function clockTime(ms: number, now = Date.now()): string {
+    const at = new Date(ms)
+    const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    return at.toDateString() === new Date(now).toDateString() ? time : `${monthDay(at)}, ${time}`
+}
+
+// The day something was posted: "Mar 26", or "Mar 26, 2025" in another year, which a
+// narrow row shortens to "Mar 2025".
+export function postedOn(ms: number, now = Date.now(), narrow = false): string {
+    const at = new Date(ms)
+    if (at.getFullYear() === new Date(now).getFullYear()) return monthDay(at)
+    return at.toLocaleDateString(undefined, { month: 'short', ...(!narrow && { day: 'numeric' }), year: 'numeric' })
+}
+const monthDay = (at: Date) => at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
 // Absolute timestamp, shown in the tooltip behind a pretty time.
 export function fullTimestamp(ms: number): string {
     return new Date(ms).toLocaleString()

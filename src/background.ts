@@ -1,6 +1,15 @@
 import { APP_NAME, WIN_TAB_PATTERNS } from './src/constants'
-import { ALARM_NAME, clampInterval, setAlarm, setUnseenBadge, createNotification, alertOpens } from './src/common'
+import { ALARM_NAME, clampInterval, setAlarm, createNotification, alertOpens } from './src/common'
 import api from './src/api'
+import {
+    LOGIN_ALERT_ID,
+    alertLostLogin,
+    clearLoginAlert,
+    openInFront,
+    openSite,
+    openWelcome,
+    refreshBadge,
+} from './src/login'
 import { runCycle } from './src/poller'
 import { runOtherCycle, runSourceCycle, watchOtherFromPage } from './src/other'
 import { beginCheck, endCheck, errorText, logEvent, note } from './src/diaglog'
@@ -14,6 +23,7 @@ import {
 } from './src/archive-background'
 import {
     getOptions,
+    changeOptions,
     addOwnItem,
     isFreshOwnReport,
     removeOtherItem,
@@ -26,7 +36,7 @@ import {
     getSourceKeys,
     setAuth,
     getAuth,
-    getUnseenCount,
+    getLogin,
     getRemoved,
     isOwnRecord,
     markAllRemovedSeen,
@@ -39,6 +49,7 @@ import {
     getLastAlarm,
     INTERVAL_DEFAULT,
     type Auth,
+    type Options,
     type OwnItem,
     type OtherItem,
 } from './src/storage'
@@ -60,9 +71,10 @@ function checkSoon(ms: number) {
     }, ms)
 }
 
+// Whether it ran: one at a time
 let cycling = false
-async function cycle() {
-    if (cycling) return
+async function cycle(): Promise<boolean> {
+    if (cycling) return false
     cycling = true
     // A check is mostly fetches, and Chrome stops an idle MV3 worker after 30 s without
     // an extension API call (a pending fetch doesn't count), which would cut a long
@@ -88,13 +100,25 @@ async function cycle() {
             otherRemoved: [...o1.removed, ...o2.removed],
             otherReapproved: [...o1.reapproved, ...o2.reapproved],
         })
-        setUnseenBadge(await getUnseenCount())
+        await refreshBadge()
         refreshOpenTabs()
     } finally {
         clearInterval(keepAlive)
         await endCheck().catch(() => {})
         cycling = false
+        if (loginWaits) {
+            loginWaits = false
+            cycle()
+        }
     }
+    return true
+}
+// A login is checked at once. One that comes during a check, which began without it, gets
+// its own right after: the popup already says that its first check is running.
+let loginWaits = false
+function checkNewLogin() {
+    if (cycling) loginWaits = true
+    else cycle()
 }
 
 interface NotifItem {
@@ -112,7 +136,9 @@ interface CycleEvents {
 }
 
 async function notifyCycle(e: CycleEvents): Promise<void> {
-    if ((await getOptions()).notifyMode === 'summary') {
+    const { notifyMode } = await getOptions()
+    if (notifyMode === 'off') return
+    if (notifyMode === 'summary') {
         notifySummary(e)
         return
     }
@@ -145,7 +171,7 @@ function pluralNoun(items: NotifItem[]): string {
         ? 'posts'
         : items.every(r => r.type === 'comment')
           ? 'comments'
-          : 'posts/comments'
+          : 'posts and comments'
 }
 
 function fireNotification(notifId: string, title: string, body: string, items: NotifItem[]) {
@@ -164,8 +190,11 @@ function notifyRemovals(removed: OwnItem[], backfill: boolean) {
     const noun = pluralNoun(removed)
     let title = APP_NAME
     let body: string
-    if (backfill) body = `Found ${count} of your ${noun} removed.`
-    else if (count === 1) {
+    if (backfill) {
+        // When these were removed isn't known, only that the first check found them
+        title = 'First check done'
+        body = `${count} of your older ${noun} ${count === 1 ? 'is' : 'are'} removed. New removals get their own alert.`
+    } else if (count === 1) {
         title = `Your ${removed[0].type} was removed`
         body = `In c/${removed[0].community}. Click the extension to view it.`
     } else body = `${count} of your ${noun} were removed.`
@@ -215,7 +244,7 @@ async function refreshOpenTabs() {
 async function init() {
     const options = await getOptions()
     setAlarm(options.interval || INTERVAL_DEFAULT)
-    setUnseenBadge(await getUnseenCount())
+    await refreshBadge()
 }
 
 // Give every open .win tab a live content script: tabs that were open before an
@@ -227,10 +256,13 @@ async function injectIntoOpenTabs(): Promise<number> {
         if (!api.scripting?.executeScript) return 0
         const tabs = await api.tabs.query({ url: WIN_TABS })
         const open = tabs.filter(t => t.id != null)
-        for (const t of open) {
-            if (await hasLiveContentScript(t.id!)) continue
-            try { await api.scripting.executeScript({ target: { tabId: t.id! }, files: ['src/content.js'] }) } catch {}
-        }
+        // all at once: a frozen or still-loading tab may not answer for a long time
+        await Promise.all(
+            open.map(async t => {
+                if (await hasLiveContentScript(t.id!)) return
+                try { await api.scripting.executeScript({ target: { tabId: t.id! }, files: ['src/content.js'] }) } catch {}
+            }),
+        )
         return open.length
     } catch {
         return 0
@@ -254,13 +286,14 @@ api.runtime.onInstalled.addListener(async (details: chrome.runtime.InstalledDeta
             : `${details.reason === 'install' ? 'installed' : details.reason} ${version}`,
     ).catch(() => {})
     await init()
-    const winTabs = await injectIntoOpenTabs()
-    dlog('content script live in', winTabs, 'open .win tab(s)')
+    const reaching = injectIntoOpenTabs()
+    // Whatever the tabs do: a sleeping one can hold its script up, and one that's logged in
+    // can send its session before this gets here
+    if (details.reason === 'install') await openWelcome().catch(() => {})
+    dlog('content script live in', await reaching, 'open .win tab(s)')
     if (await getAuth()) {
         dlog('auth already stored — starting cycle')
         cycle()
-    } else if (details.reason === 'install' && winTabs === 0) {
-        api.tabs.create({ url: 'https://patriots.win/' })
     }
 })
 api.runtime.onStartup.addListener(() => {
@@ -296,7 +329,12 @@ api.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === ALARM_NAME) {
         dlog('alarm fired — running cycle')
         setLastAlarm(Date.now())
+        // Decided on the timer alone, and after a check of its own: not as the browser
+        // starts, when a tab that's just opening may be about to send the login
         cycle()
+            .catch(() => true)
+            .then(ran => (ran ? alertLostLogin() : undefined))
+            .catch(() => {})
         // once a day at most: the personal archive's prune and its line
         pruneArchiveDaily().catch(() => {})
     }
@@ -315,16 +353,19 @@ api.tabs.onRemoved.addListener((tabId: number) => {
 // it asks for to be stored.
 let focusStored: Promise<unknown> = Promise.resolve()
 async function openFromAlert(notifId: string): Promise<void> {
+    if (notifId === LOGIN_ALERT_ID) {
+        clearLoginAlert()
+        return openSite((await getLogin()).origin)
+    }
     const targets = await getNotifTargets(notifId)
     const { url, focus } = alertOpens(targets, await getLastOrigin(), api.runtime.getURL('src/history.html'))
-    const storing = api.tabs.create({ url, active: true }).then(tab => {
-        if (focus.length && tab?.id != null) return setTabFocus(tab.id, focus)
-    })
-    focusStored = storing.catch(() => {})
+    const opening = openInFront(url)
+    focusStored = opening.then(tab => (focus.length && tab?.id != null ? setTabFocus(tab.id, focus) : undefined)).catch(() => {})
+    await opening // nothing opened: the alert's removals stay unseen
     await focusStored
     api.notifications.clear(notifId)
     await markAllRemovedSeen()
-    setUnseenBadge(0)
+    await refreshBadge()
 }
 api.notifications.onClicked.addListener((notifId: string) => {
     openFromAlert(notifId).catch(() => {})
@@ -372,8 +413,9 @@ type Message =
     | { action: 'check-now' }
     | { action: 'mark-seen' }
     | { action: 'open-options' }
+    | { action: 'set-options'; options: Partial<Options> }
     | { action: 'get-auth-status' }
-    | { action: 'reconnect' }
+    | { action: 'open-site'; origin: string }
     | { action: 'list-removed' }
     | { action: 'take-focus' }
 
@@ -421,8 +463,9 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
             return true
         case 'list-other':
             // autoRoom: whether a new whole-post watch can follow comments (the post menu says)
-            Promise.all([getOtherItems(), getSourceKeys()]).then(([map, sources]) =>
-                sendResponse({ ids: watchedIds(map), sources, autoRoom: autoCommentRoom(map) }),
+            Promise.all([getOtherItems(), getSourceKeys()]).then(
+                ([map, sources]) => sendResponse({ ids: watchedIds(map), sources, autoRoom: autoCommentRoom(map) }),
+                () => sendResponse(undefined),
             )
             return true
         case 'set-auth':
@@ -439,6 +482,8 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
                     prev.apiSecret !== a.apiSecret
                 if (changed) {
                     await setAuth(a)
+                    clearLoginAlert()
+                    refreshBadge().catch(() => {})
                     dlog('auth stored for', a.user, '@', a.origin)
                     // the log never names the account; a new or switched one is worth a line
                     const host = new URL(a.origin).host
@@ -446,7 +491,7 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
                     else if (prev.user !== a.user) logEvent(`connected to another account (${host})`).catch(() => {})
                 }
                 sendResponse({ ok: true })
-                if (changed) cycle()
+                if (changed) checkNewLogin()
             })
             return true
         case 'check-now':
@@ -454,35 +499,39 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
             sendResponse({ ok: true })
             return true
         case 'mark-seen':
-            markAllRemovedSeen().then(() => {
-                setUnseenBadge(0)
-                sendResponse({ ok: true })
-            })
+            markAllRemovedSeen()
+                .then(refreshBadge)
+                .then(() => sendResponse({ ok: true }))
             return true
         case 'open-options':
             api.runtime.openOptionsPage()
             sendResponse({ ok: true })
             return true
+        case 'set-options':
+            changeOptions(message.options || {}).then(
+                () => sendResponse({ ok: true }),
+                () => sendResponse({ ok: false }),
+            )
+            return true
         case 'get-auth-status':
             getAuth().then(a => sendResponse({ connected: !!a, user: a?.user || '' }))
             return true
-        case 'reconnect':
-            api.tabs.query({ url: WIN_TABS }).then(tabs => {
-                const open = tabs.filter(t => t.id != null)
-                for (const t of open) api.tabs.sendMessage(t.id!, { action: 'send-auth-now' }).catch(() => {})
-                if (open.length === 0) api.tabs.create({ url: 'https://patriots.win/' })
-                sendResponse({ ok: true, hadOpenTab: open.length > 0 })
-            })
+        case 'open-site':
+            // "Log in" in the popup and on the welcome page
+            openSite(message.origin).then(
+                () => sendResponse({ ok: true }),
+                () => sendResponse({ ok: false }),
+            )
             return true
         case 'list-removed':
-            // the signed-in account tells which watched removals are the user's own
-            Promise.all([getRemoved(), getAuth().catch(() => null)]).then(([map, auth]) =>
+            // the login, or the lost one, tells which removals are the user's own
+            Promise.all([getRemoved(), getLogin().catch(() => null)]).then(([map, login]) =>
                 sendResponse({
                     // an item its author deleted isn't marked removed on the page
                     removed: Object.values(map)
                         .filter(r => !r.reapproved_utc && r.status !== 'deleted')
                         .map(r => {
-                            const own = isOwnRecord(r, auth?.user)
+                            const own = isOwnRecord(r, login?.user)
                             return {
                                 id: r.id,
                                 uuid: r.uuid,
@@ -495,7 +544,7 @@ api.runtime.onMessage.addListener((message: Message, sender: chrome.runtime.Mess
                                 // for the note at the top of a thread (thread-note.ts)
                                 post_uuid: r.post_uuid,
                                 source: own ? 'own' : 'other',
-                                author: own ? '' : r.author || '',
+                                author: own ? '' : r.author || r.account || '',
                                 observed_utc: r.observed_utc,
                                 backfill: r.backfill === true,
                             }

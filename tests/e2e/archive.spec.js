@@ -28,7 +28,7 @@ const POST = 7_301_552
 const POST_UUID = idToUuid(POST)
 const THREAD = `https://patriots.win/p/${POST_UUID}/a-thread`
 const BAN_NOTICE = 'Comment removed upon the user being banned.'
-const SWITCH = 'Keep a private copy of comments on thread pages you open'
+const SWITCH = 'Keep a private copy of comments you read'
 
 const comment = (id, author, words, over = {}) => ({
     id,
@@ -201,7 +201,7 @@ const hostsOnPage = page =>
     )
 
 test.describe('personal archive (offline)', () => {
-    test('is off until turned on: a thread read keeps nothing and makes no database, and the popup invites once', async ({
+    test('is off until turned on: a thread read keeps nothing and makes no database', async ({
         context,
         extensionId,
     }) => {
@@ -213,23 +213,27 @@ test.describe('personal archive (offline)', () => {
 
         const options = await optionsPage(context, extensionId)
         await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'false')
-        await expect(options.locator('.opt-archive-usage')).toHaveText('Nothing saved yet')
-        await expect(options.getByRole('button', { name: 'Clear saved copies' })).toBeDisabled()
+        await expect(options.locator('.opt-archive-usage')).toHaveText('No copies kept yet')
+        await expect(options.getByRole('button', { name: 'Clear all copies' })).toBeDisabled()
         expect(await keptCount(options)).toBe(0)
         const databases = await options.evaluate(() => indexedDB.databases().then(list => list.map(d => d.name)))
         expect(databases).not.toContain('personal-archive')
+    })
 
-        // The invite, until it's answered
-        const popup = await context.newPage()
-        await popup.goto(`chrome-extension://${extensionId}/src/popup.html`)
-        await expect(popup.locator('.gw-invite')).toContainText('Keep a private copy of comments you read?')
-        await popup.getByRole('button', { name: 'Not now' }).click()
-        await expect(popup.locator('.gw-invite')).toHaveCount(0)
-        await popup.reload()
-        await expect(popup.locator('.gw-head-title')).toBeVisible()
-        await expect(popup.locator('.gw-invite')).toHaveCount(0)
-        // Answering didn't turn it on
-        expect((await usage(options)).settings).toMatchObject({ on: false, answered: true })
+    test('the welcome page turns it on, for 30 days, and Options can change them', async ({ context, extensionId }) => {
+        const options = await optionsPage(context, extensionId)
+        const days = options.getByRole('combobox', { name: 'Keep each copy for' })
+        await expect(days).toHaveValue('30')
+        const welcome = await context.newPage()
+        await welcome.goto(`chrome-extension://${extensionId}/src/welcome.html`)
+        const step = welcome.locator('.wel-step', { hasText: 'Keep copies of comments you read?' })
+        await step.getByRole('button', { name: 'Turn on' }).click()
+        await expect(step).toContainText('On. Each copy is kept for 30 days after you last see the comment.')
+        // The open Options page follows, and the welcome page follows it
+        await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true')
+        await days.selectOption('90')
+        await expect(step).toContainText('Each copy is kept for 90 days')
+        expect((await usage(options)).settings).toMatchObject({ on: true, days: 90 })
     })
 
     test('keeps a thread whose page asks for its comments while it’s still loading, and again on a reload', async ({
@@ -344,10 +348,27 @@ test.describe('personal archive (offline)', () => {
         await expect(options.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'false')
         await expect.poll(() => hostsOnPage(thread), { timeout: 5000 }).toEqual([])
         // Kept, though, until cleared
-        await expect(options.locator('.opt-archive-usage')).toHaveText(/^2 comments, \d+ KB$/)
-        await options.getByRole('button', { name: 'Clear saved copies' }).click()
-        await options.getByRole('button', { name: 'Clear all' }).click()
-        await expect(options.locator('.opt-archive-usage')).toHaveText('Nothing saved yet')
+        await expect(options.locator('.opt-archive-usage')).toHaveText(/^2 comments kept, about \d+ KB$/)
+        await options.getByRole('button', { name: 'Clear all copies' }).click()
+        // It asks first, and Cancel clears nothing
+        await options.getByRole('button', { name: 'Cancel' }).click()
+        expect(await keptCount(options)).toBe(2)
+        // Nor does a double click, or Enter pressed twice or held
+        const ask = options.getByRole('button', { name: 'Clear all copies' })
+        await ask.dblclick()
+        await expect(ask).toBeVisible()
+        await ask.press('Enter')
+        await expect(options.getByRole('button', { name: 'Cancel' })).toBeFocused()
+        await options.keyboard.press('Enter')
+        await expect(ask).toBeFocused()
+        await options.keyboard.down('Enter')
+        for (let i = 0; i < 5; i++) await options.keyboard.down('Enter')
+        await options.keyboard.up('Enter')
+        await options.waitForTimeout(300)
+        expect(await keptCount(options)).toBe(2)
+        if (await ask.isVisible()) await ask.click()
+        await options.getByRole('button', { name: 'Clear', exact: true }).click()
+        await expect(options.locator('.opt-archive-usage')).toHaveText('No copies kept yet')
         expect(await keptCount(options)).toBe(0)
     })
 

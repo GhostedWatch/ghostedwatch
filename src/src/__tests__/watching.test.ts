@@ -42,6 +42,8 @@ import {
     getSources,
     capOtherItems,
     MAX_OTHER,
+    MAX_OWN,
+    MAX_REMOVED,
     MAX_AUTO_PER_POST,
     MAX_AUTO_TOTAL,
     REMOVAL_CONFIRM_THRESHOLD,
@@ -49,6 +51,7 @@ import {
     SOURCE_PAGE_READS_PER_CYCLE,
     SOURCE_RECHECK_MS,
     type OtherItem,
+    type RemovedRecord,
 } from '../storage'
 
 const ORIGIN = 'https://patriots.win'
@@ -649,5 +652,61 @@ describe("a watched user's or feed's item that leaves the listing", () => {
         expect((await cycles(1)).removed).toEqual([50])
         expect(pageReads(50)).toBe(2)
         expect(reads()).toBe(live.length + SOURCE_PAGE_READS_PER_CYCLE - 1)
+    })
+})
+
+describe('the room removal records have', () => {
+    const record = (id: number, over: Partial<RemovedRecord>): RemovedRecord => ({
+        id,
+        uuid: `u${id}`,
+        type: 'comment',
+        post_uuid: 'p1',
+        community: 'TheDonald',
+        title: '',
+        text: 'words',
+        text_loading: false,
+        status: 'publicly_removed',
+        removal_source: 'moderator',
+        created: id,
+        observed_utc: id,
+        unseen: false,
+        ...over,
+    })
+    const watched = (id: number) => record(id, { source: 'other', author: 'someone' })
+
+    it('what you watch never pushes out a removal of yours', async () => {
+        await addRemovedRecord(record(1, {}))
+        store.local.removed = {
+            ...(await getRemoved()),
+            ...Object.fromEntries(Array.from({ length: MAX_REMOVED }, (_, i) => [i + 2, watched(i + 2)])),
+        }
+        await addRemovedRecord(watched(MAX_REMOVED + 2))
+        const kept = Object.keys(await getRemoved()).map(Number)
+        expect(kept).toHaveLength(MAX_REMOVED + 1)
+        expect(kept).toContain(1)
+        expect(kept).not.toContain(2) // the oldest watched one made room
+        expect(kept).toContain(MAX_REMOVED + 2)
+    })
+
+    it('is each account’s own: one with many removals doesn’t push out another’s', async () => {
+        const seconds = Array.from({ length: MAX_OWN }, (_, i) => [i + 2, record(i + 2, { account: i % 2 ? 'second' : 'Second' })])
+        store.local.removed = Object.fromEntries(seconds)
+        await addRemovedRecord(record(1, { account: 'me' }))
+        expect(Object.keys(await getRemoved())).toHaveLength(MAX_OWN + 1)
+        await addRemovedRecord(record(MAX_OWN + 2, { account: 'second' }))
+        const kept = Object.keys(await getRemoved()).map(Number)
+        expect(kept).toHaveLength(MAX_OWN + 1)
+        expect(kept).toContain(1)
+        expect(kept).not.toContain(2)
+    })
+
+    it('is for the newest: a read of older pages stores the oldest ones last', async () => {
+        const old = (id: number, created: number) => record(id, { backfill: true, created, observed_utc: id })
+        store.local.removed = Object.fromEntries(Array.from({ length: MAX_OWN }, (_, i) => [i + 1, old(i + 1, 9000 - i)]))
+        await addRemovedRecord(old(MAX_OWN + 1, 1))
+        const kept = Object.keys(await getRemoved()).map(Number)
+        expect(kept).toHaveLength(MAX_OWN)
+        expect(kept).toContain(1)
+        expect(kept).not.toContain(MAX_OWN + 1)
     })
 })

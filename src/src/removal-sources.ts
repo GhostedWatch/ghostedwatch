@@ -72,6 +72,24 @@ export function removalSourceLabel(source: string | undefined): string {
     return lookup(source)?.label || source || 'unknown'
 }
 
+// Who removed it, in a few words: the pill of a kept copy and of the note on a thread, and
+// the popup's rows. The risk filter reads as moderators', as on the site.
+const PILLS = new Map<string, string>([
+    ['moderator', 'Removed by moderators'],
+    ['riskFilter', 'Removed by moderators'],
+    ['nuke', 'Removed: author banned'],
+    ['contentPolicy', 'Removed by admins'],
+    ['admin', 'Removed by admins'],
+    ['communityFilter', 'Removed by filter'],
+    ['spamFilter', 'Removed by filter'],
+    ['politicsFilter', 'Removed by filter'],
+])
+export function pillLabel(source: string): string {
+    const pending = source.endsWith('Pending')
+    const base = PILLS.get(pending ? source.slice(0, -'Pending'.length) : source) || 'Removed'
+    return pending ? `${base} (pending)` : base
+}
+
 // The placeholder the site shows others in the item's place, worded exactly as the
 // site's own mapping renders it; a missing or unrecognized source is plain "removed".
 export function siteRemovalText(source: string | undefined, type: ItemType): string {

@@ -11,6 +11,79 @@ Temporary Add-on in `about:debugging`, picking `dist-firefox-dev/manifest.json`.
 A store install and a dev build are separate extensions with the same name and
 icon, so turn the store one off while testing.
 
+## The first run, the popup, a lost login and Options (0.0.11)
+
+### Installing
+
+1. Logged in at https://patriots.win/, close every .win tab, then load the build. The
+   welcome page opens in front, and patriots.win loads in a tab behind it. Without a
+   click, its first step turns into "Logged in as u/" and your name, then "First check
+   running…", then what that check found. The check takes up to half a minute on a long
+   history.
+2. Remove the build, open https://patriots.win/ and load the build again. Only the
+   welcome page opens, and it connects through the tab that was open.
+3. Log out of the site, close its tabs, remove the build and load it again. The welcome
+   page says "Waiting for your login…". The popup says "Log in to start" and "Nothing is
+   checked yet." Its button brings patriots.win to the front. Log in there: within a few
+   seconds both say who you are.
+4. In that same state, **Use scored.co instead** on the welcome page opens
+   https://scored.co/, and logging in there connects that account.
+
+### The first check and the popup
+
+5. If the first check found removals, one alert says "First check done" and calls them
+   older. (If **Alerts** was already set to one for each check, it's that check's usual
+   one.) In the popup each shows the day it was posted, like "posted Mar 26", and
+   History says "posted Mar 26 · found on the first check".
+6. In Options set **Minutes between checks** to 5, wait two and a half minutes (a check
+   runs one minute after the change), and open the popup. It says how many of your recent
+   posts and comments are removed, or that none are, then "Last check 1 min ago." With more
+   than 25 of them it says instead that your newest were checked 1 min ago, and when the
+   older ones were. Leave it open for two minutes: the time keeps up. Set the minutes back
+   to 1, where it always says "just now".
+7. With removals of someone you watch, they're under "Others you watch", with their name
+   and who removed each. The line at the top counts only yours.
+8. With five or more removals, open the popup over a community's page. It shows four, or
+   fewer where four don't fit, then "See all" with the number, and History and Options show
+   without scrolling.
+9. Turn the network off for three minutes. The popup says "No answer from patriots.win
+   since" and the time. The icon shows no "!", and no alert comes. Turn it on again: the
+   next check puts the popup right.
+
+### A lost login
+
+A check asks the site about your login only once an hour, and the alert waits another 30
+minutes. Whether logging out on the site ends the login GhostedWatch holds isn't known, so
+steps 10 to 12 spoil that login instead, in the extension's own console (Chrome: its card
+in chrome://extensions, "service worker". Firefox: **Inspect** in about:debugging). Stay
+logged in on the site, but close its tabs first: an open one sends the login again.
+
+10. In that console, run
+    `chrome.storage.local.get('auth', ({ auth }) => chrome.storage.local.set({ auth: { ...auth, apiKey: 'x' }, session_checks: {} }))`.
+    Within a minute the icon shows "!", and the popup says "You're logged out of
+    patriots.win." and when yours were last checked. No alert yet.
+11. To skip the 30 minutes, run
+    `chrome.storage.local.get('login_lost', ({ login_lost }) => chrome.storage.local.set({ login_lost: { ...login_lost, at: Date.now() - 31 * 60000 } }))`.
+    Within a minute one alert says the same. Click it: patriots.win opens, and since
+    you're logged in there, the "!" goes within a few seconds.
+12. Close that tab and do 10 and 11 again. The "!" is back, and no second alert comes.
+    Open https://patriots.win/ to connect again.
+13. Log out on the site itself, and look again an hour later. Either the icon shows "!",
+    or the popup still says that yours were checked just now. Note which.
+
+### Options and Insights
+
+14. Options opens in a tab of its own, from the popup and from the browser's own
+    extension page.
+15. Change each setting: "✓ Saved" shows beside it, and a reload shows the new value.
+    Type 0 as the minutes and leave the box: "Not saved: enter a whole number of minutes,
+    1 to 60."
+16. Set **Alerts** to Off. The next removal changes the number on the icon and sends no
+    alert.
+17. Insights: under "Top communities" and "By removal source", each name has its bar.
+
+Run 1 to 17 in Firefox too.
+
 ## The note at the top of a thread (0.0.10)
 
 A thread with removals GhostedWatch knows of (your own, ones you watch, and
@@ -74,20 +147,17 @@ them again a few hours later.
 
 ### Turning it on
 
-1. On a profile where it was never turned on, open the popup. The invite card
-   shows: "Keep a private copy of comments you read?", its two sentences,
-   **Turn on** and **Not now**.
-2. Click **Not now**. The card goes, and stays gone when the popup opens again.
-3. Open Options. Under **Personal archive**: the switch is off, **Keep for** says
-   7 days, the usage line says "Nothing saved yet", and **Clear saved copies** is
-   greyed out.
-4. Turn the switch on. With Options still open, turning it off and on from another
-   Options tab moves this one's switch too.
-5. On another profile, or after removing and reloading the dev build, click
-   **Turn on** in the popup's invite instead. The card turns green: "Your personal
-   archive is on". The welcome page's **Turn on** does the same and then says
-   "On. You can turn it off in Options." Nothing opens that page now (install opens
-   patriots.win), so open src/welcome.html at the extension's own address.
+1. On a profile where it was never turned on, open Options. Under **Copies of what
+   you read**: the switch is off, **Keep each copy for** says 30 days, the usage line
+   says "No copies kept yet", and **Clear all copies** is greyed out.
+2. Turn the switch on. It says "✓ Saved", and the days stay at 30.
+3. With Options still open, turning it off and on from another Options tab moves this
+   one's switch too.
+4. On another profile, or after removing and reloading the dev build, click
+   **Turn on** on the welcome page, which installing opens. It says "On. Each copy is
+   kept for 30 days after you last see the comment."
+5. Where 0.0.10 had it on and is then updated, **Keep each copy for** still says what it
+   said before: 7 days, unless you had picked another.
 
 ### Keeping copies
 
@@ -96,8 +166,8 @@ them again a few hours later.
    "view more" or "continue this thread" link. Open some threads by clicking
    through the site and others in a new tab, from the address bar or by reloading:
    each is kept either way (0.0.8 kept only the first kind).
-7. Back in Options (switch tabs so it refreshes), the usage line counts comments
-   and their size.
+7. Back in Options (switch tabs so it refreshes), the usage line counts the comments
+   kept and their size.
 8. Chrome only: leave the browser idle for two minutes so the extension's worker
    stops, open another thread, and check the count grows.
 9. Logged in, comment on a thread. Your own comment isn't counted (GhostedWatch
@@ -138,8 +208,8 @@ them again a few hours later.
 15. Turn the switch off. Copies on open thread pages go at once and stay gone on
     reload, and the usage line still counts them. Turn it on again and reload:
     they show again.
-16. **Clear saved copies**, then **Clear all**. The usage line says "Nothing saved
-    yet", and a removed comment you had a copy of shows none.
+16. **Clear all copies**, then **Clear**. The usage line says "No copies kept yet",
+    and a removed comment you had a copy of shows none.
 17. Keep a few copies again, then clear the browser's own data and note what
     happens to the usage line after each, so Options and PRIVACY.md can say it.
     Options says nothing about this until it's checked.

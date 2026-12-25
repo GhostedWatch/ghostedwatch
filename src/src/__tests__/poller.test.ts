@@ -90,7 +90,26 @@ describe('runCycle when the profile does not answer', () => {
     })
 })
 
+describe('posting while the pages are read', () => {
+    it('shifts an item onto the next page, and it still counts once', async () => {
+        const raw = (id: number) => ({ id, uuid: `u${id}`, comment_parent_id: 1, parent_id: 1, is_removed: true, raw_content: '' })
+        store.local.auth = auth
+        respond = url =>
+            !url.includes('content/profile.json')
+                ? [200, {}]
+                : url.includes('&comment=')
+                  ? [200, { content: [raw(2), raw(1)] }]
+                  : [200, { content: [raw(3), raw(2)], has_more_entries: true }]
+        expect((await runCycle())!.removed.map(i => i.id)).toEqual([3, 2, 1])
+    })
+})
+
 describe('text recovery queue', () => {
+    it('leaves out another account’s: only its own login gets the words', async () => {
+        store.local.removed = { 7: rec({ id: 7, account: 'second' }), 8: rec({ id: 8, account: 'Me' }), 9: rec({ id: 9 }) }
+        expect((await getRemovedMissingTextIds('me')).sort()).toEqual([8, 9])
+    })
+
     it("skips other people's records and takes the newest of yours first", async () => {
         const removed: Record<string, RemovedRecord> = {}
         // ten older watched comments that the author view can never fill in
@@ -98,15 +117,15 @@ describe('text recovery queue', () => {
         removed[50] = rec({ id: 50, observed_utc: 100 })
         removed[40] = rec({ id: 40, observed_utc: 200 })
         store.local.removed = removed
-        expect(await getRemovedMissingTextIds()).toEqual([40, 50])
+        expect(await getRemovedMissingTextIds('me')).toEqual([40, 50])
     })
 
     it('gives up after MAX_TEXT_ATTEMPTS and stops showing the record as loading', async () => {
         store.local.removed = { 7: rec({ id: 7 }) }
         for (let i = 0; i < MAX_TEXT_ATTEMPTS - 1; i++) await noteTextAttempt(7)
-        expect(await getRemovedMissingTextIds()).toEqual([7])
+        expect(await getRemovedMissingTextIds('me')).toEqual([7])
         await noteTextAttempt(7)
-        expect(await getRemovedMissingTextIds()).toEqual([])
+        expect(await getRemovedMissingTextIds('me')).toEqual([])
         expect((await getRemoved())['7'].text_loading).toBe(false)
     })
 

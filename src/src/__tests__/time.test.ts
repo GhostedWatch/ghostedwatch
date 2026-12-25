@@ -1,5 +1,14 @@
-import { describe, it, expect } from 'vitest'
-import { getPrettyTimeLength, prettyDuration, prettyAgo, fullTimestamp } from '../time'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import {
+    agoInWords,
+    clockTime,
+    fullTimestamp,
+    getPrettyTimeLength,
+    postedOn,
+    prettyAgo,
+    prettyDuration,
+    shortAgo,
+} from '../time'
 
 const SEC = 1000
 const MIN = 60 * SEC
@@ -49,5 +58,43 @@ describe('fullTimestamp', () => {
         const s = fullTimestamp(Date.UTC(2026, 5, 14, 12, 0, 0))
         expect(typeof s).toBe('string')
         expect(s.length).toBeGreaterThan(0)
+    })
+})
+
+describe('times in the popup’s status and rows', () => {
+    const NOW = new Date(2026, 11, 22, 14, 30).getTime()
+    // As an American reader sees them, whatever language this computer is in
+    beforeEach(() => {
+        for (const name of ['toLocaleTimeString', 'toLocaleDateString'] as const) {
+            const real = Date.prototype[name]
+            vi.spyOn(Date.prototype, name).mockImplementation(function (this: Date, _: any, o?: any) {
+                return real.call(this, 'en-US', o)
+            })
+        }
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    it('a row: the largest unit alone', () => {
+        expect(shortAgo(NOW - 6 * HOUR - 50 * MIN, NOW)).toBe('6h ago')
+        expect(shortAgo(NOW - 3 * DAY - 5 * HOUR, NOW)).toBe('3d ago')
+        expect(shortAgo(NOW - 40 * SEC, NOW)).toBe('40s ago')
+    })
+    it('a sentence: in words, never ahead of now', () => {
+        expect(agoInWords(NOW - 59 * SEC, NOW)).toBe('just now')
+        expect(agoInWords(NOW + HOUR, NOW)).toBe('just now')
+        expect(agoInWords(NOW - 2 * MIN, NOW)).toBe('2 min ago')
+        expect(agoInWords(NOW - 90 * MIN, NOW)).toBe('1 hour ago')
+        expect(agoInWords(NOW - 23 * HOUR, NOW)).toBe('23 hours ago')
+        expect(agoInWords(NOW - 47 * HOUR, NOW)).toBe('1 day ago')
+        expect(agoInWords(NOW - 9 * DAY, NOW)).toBe('9 days ago')
+    })
+    it('a time of day, with its date when that isn’t today', () => {
+        expect(clockTime(NOW - 16 * MIN, NOW)).toBe('2:14 PM')
+        expect(clockTime(NOW - DAY, NOW)).toBe('Dec 21, 2:30 PM')
+    })
+    it('the day it was posted, with the year when that isn’t this one', () => {
+        expect(postedOn(new Date(2026, 2, 26).getTime(), NOW)).toBe('Mar 26')
+        expect(postedOn(new Date(2025, 2, 26).getTime(), NOW)).toBe('Mar 26, 2025')
+        expect(postedOn(new Date(2025, 2, 26).getTime(), NOW, true)).toBe('Mar 2025')
     })
 })

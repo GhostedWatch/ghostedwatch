@@ -1,14 +1,15 @@
 import type { CommentStatus, ItemType } from './win-api'
-import { DEFAULT_ORIGIN } from './common'
+import { DEFAULT_ORIGIN, isInterval } from './common'
 import api from './api'
-import { ARCHIVE_DAYS, ARCHIVE_DEFAULT_DAYS } from './archive-messages'
+import { ARCHIVE_DAYS, ARCHIVE_DAYS_BEFORE, ARCHIVE_DEFAULT_DAYS } from './archive-messages'
 
 // Storage layout. Only tiny `options` lives in chrome.storage.sync — sync has an
 // 8KB-per-item limit, and the removed/changes maps (which hold recovered text)
 // blow past it. Everything else uses chrome.storage.local (10MB, no per-item cap).
 //   local.removed, local.changes, local.own_items, local.notified_ids,
 //   local.notif_targets, local.tab_focus, local.last_*, local.backfilled_users,
-//   local.deep_checked, local.auth, local.session_checks
+//   local.deep_checked, local.auth, local.session_checks, local.login_lost,
+//   local.login_alert_at, local.no_answer_since
 //   sync.options
 
 // One of the user's own comments we've seen (via post-time capture or the
@@ -34,6 +35,11 @@ export interface OwnItem {
     visible_count: number
     // whether this removal has already been recorded + notified
     recorded: boolean
+    // the profile calls it removed, but others can still see it (unrecordRemoval)
+    still_public?: boolean
+    // whose it is, by the check that read it last, or because only one account was used here
+    // before another one logged in (markAccount)
+    account?: string
 }
 
 export interface RemovedRecord {
@@ -54,6 +60,8 @@ export interface RemovedRecord {
     // to watch — those carry the author so the UI can attribute them.
     source?: 'own' | 'other'
     author?: string
+    // your own: whose it is (see OwnItem)
+    account?: string
     // set when a recorded removal later becomes visible again (re-approved); ms
     reapproved_utc?: number
     // set by the anonymous public-view audit:
@@ -64,17 +72,25 @@ export interface RemovedRecord {
     audit_attempts?: number
     // found by a read of older pages (the first-run history scan, or the 6-hourly read
     // past page 1): observed_utc is when that read ran, not when the item was removed,
-    // so timings leave it out
+    // so timings leave it out, and lists show when it was posted instead
     backfill?: boolean
+    // found by the first-run history scan itself, so it isn't news (from 0.0.11 on)
+    first_check?: boolean
 }
 
 // Is a removal the user's own? Their own check records theirs. A watch can find one too:
 // watching a whole thread takes in their comments there, and a removal the watch sees
 // first is saved as watched, with their name as its author. That one is matched to the
 // signed-in account, case aside, as the personal archive matches its copies (the user,
-// 12-17). Signed out, it can't be told, and stays a watched one.
-export const isOwnRecord = (r: Pick<RemovedRecord, 'source' | 'author'>, user: string | null | undefined): boolean =>
-    r.source !== 'other' || (!!user && !!r.author && r.author.toLowerCase() === user.toLowerCase())
+// 12-17). Before the first login it can't be told, and stays a watched one.
+type Name = string | null | undefined
+const sameName = (a: Name, b: Name): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase()
+export const isOwnRecord = (r: Pick<RemovedRecord, 'source' | 'author' | 'account'>, user: Name): boolean =>
+    r.source === 'other' ? sameName(r.author, user) : isAccounts(r, user)
+// Your items and removals are the signed-in account's, apart from those noted as another
+// one's
+export const isAccounts = (i: { account?: string }, user: Name): boolean =>
+    !i.account || !user || sameName(i.account, user)
 
 // A post or comment authored by SOMEONE ELSE that the user chose to watch for removal.
 // Unlike OwnItem (your own content, detected via the authenticated profile feed), these
@@ -119,13 +135,16 @@ export interface OtherItem {
 export interface Options {
     interval: number // minutes
     watchButtons: boolean // show the in-page "Watch" buttons on posts/comments
-    // 'each' = a notification per group of events; 'summary' = one digest per check
-    notifyMode: 'each' | 'summary'
+    // 'each' = yours and others' in separate alerts; 'summary' = one alert for each
+    // check; 'off' = none. The icon counts new removals either way.
+    notifyMode: NotifyMode
 }
+export const NOTIFY_MODES = ['each', 'summary', 'off'] as const
+export type NotifyMode = (typeof NOTIFY_MODES)[number]
 
 export const INTERVAL_DEFAULT = 1
-export const MAX_OWN = 500
-export const MAX_REMOVED = 200
+export const MAX_OWN = 500 // of each account's
+export const MAX_REMOVED = 200 // of what you watch; yours have room of their own (capRemoved)
 export const MAX_CHANGES = 100
 // Watching other users' comments: cap how many can be watched, and how many distinct
 // posts we'll fetch per cycle (each post = one request covering all watched comments
@@ -183,24 +202,97 @@ export interface Auth {
     apiKey: string
     apiSecret: string
 }
+const usableAuth = (a: Auth | null | undefined): Auth | null => (a && a.user && a.origin && a.apiKey ? a : null)
 export async function getAuth(): Promise<Auth | null> {
-    const a = await localGet<Auth | null>('auth', null)
-    return a && a.user && a.origin && a.apiKey ? a : null
+    return usableAuth(await localGet<Auth | null>('auth', null))
 }
 export function setAuth(auth: Auth): Promise<void> {
     // Track where the user is active so permalinks/notification targets use the
     // origin they actually logged into (patriots.win vs scored.co), not a default.
     // Queued with forgetAuth, so a session stored while a refused one is being
-    // forgotten isn't wiped along with it.
-    return locked('auth', () => localSet({ auth, last_origin: auth.origin }))
+    // forgotten isn't wiped along with it. A login ends a loss, and what the last
+    // session's tries got back says nothing of this one's.
+    return locked('auth', async () => {
+        const { user } = await getLogin()
+        if (!sameName(user, auth.user)) await markAccount(user).catch(() => {})
+        await localSet({ auth, last_origin: auth.origin, login_lost: null, no_answer_since: 0 })
+    })
+}
+// Another account is logging in. Every check notes whose profile it read. What none has noted
+// is from before 0.0.11, or was just posted: it's the one account's that was used here so
+// far, and isn't counted as the new one's. After two or more it can't be told. Then it counts
+// for whichever is logged in, as all of it did before 0.0.11, until a check reads it.
+async function markAccount(last: string): Promise<void> {
+    const checked = await localGet<Record<string, boolean>>('backfilled_users', {})
+    const [user, ...others] = [last, ...Object.keys(checked)].filter(Boolean)
+    if (!user || others.some(u => !sameName(u, user))) return
+    await updateOwnItems(map => {
+        for (const i of Object.values(map)) i.account ||= user
+        return map
+    })
+    await updateRemoved(map => {
+        for (const r of Object.values(map)) if (r.source !== 'other') r.account ||= user
+    })
 }
 // The site refused the stored session: forget it, unless a newer one arrived meanwhile
-// (any other key or secret). With no session the popup shows "Disconnected" and asks
-// you to log in again.
+// (any other key or secret), and note when and whose it was. The icon shows a "!" until
+// you're logged in again (login.ts).
 export function forgetAuth(refused: { apiKey: string; apiSecret: string }): Promise<void> {
     return locked('auth', async () => {
         const a = await localGet<Auth | null>('auth', null)
-        if (a?.apiKey === refused.apiKey && a?.apiSecret === refused.apiSecret) await localSet({ auth: null })
+        if (a?.apiKey !== refused.apiKey || a?.apiSecret !== refused.apiSecret) return
+        const lost: LoginLoss = { at: Date.now(), origin: a.origin, user: a.user }
+        await localSet({ auth: null, login_lost: lost })
+    })
+}
+// A login that was there and is gone. `alerted`: its one alert went out.
+export interface LoginLoss {
+    at: number
+    origin: string
+    user: string
+    alerted?: boolean
+}
+// Your login, from what's stored: there, lost (the site refused it since), or never
+// there. Someone who never logged in is never told that they're logged out. `user` and
+// `origin` are the last known ones once it's lost.
+export interface Login {
+    state: 'in' | 'lost' | 'never'
+    user: string
+    origin: string
+}
+export const LOGIN_KEYS = ['auth', 'login_lost', 'last_origin', 'backfilled_users'] as const
+export function loginOf(stored: Record<string, unknown>): Login {
+    const auth = usableAuth(stored.auth as Auth | null)
+    if (auth) return { state: 'in', user: auth.user, origin: auth.origin }
+    const lost = stored.login_lost as LoginLoss | null | undefined
+    const origin = lost?.origin || (stored.last_origin as string | undefined)
+    // Versions before 0.0.11 noted no loss. Only a login stores last_origin, and only
+    // its first check fills backfilled_users.
+    const had = !!origin || Object.keys((stored.backfilled_users as object | undefined) || {}).length > 0
+    return { state: had ? 'lost' : 'never', user: lost?.user || '', origin: origin || DEFAULT_ORIGIN }
+}
+export const getLogin = async (): Promise<Login> => loginOf(await api.storage.local.get([...LOGIN_KEYS]))
+// Is an alert about a lost login due? One that is counts as sent from here on, before it
+// shows, so a worker stopped in between can lose an alert but never repeat it. It waits
+// until the login has stayed gone for `after`; each loss gets one; and however often the
+// login comes and goes, none follows another within `every`.
+export function takeLoginAlert(after: number, every: number, now = Date.now()): Promise<Login | null> {
+    return locked('auth', async () => {
+        const login = await getLogin()
+        if (login.state !== 'lost') return null
+        const was = await localGet<LoginLoss | null>('login_lost', null)
+        const wasSent = await localGet<number>('login_alert_at', 0)
+        // A loss from before 0.0.11 has no time, so it counts from now. A time ahead of
+        // now is from a clock that was set back since: it counts as now too, or the wait
+        // would last until the clock caught up.
+        const at = Math.min(was?.at || now, now)
+        const sent = Math.min(wasSent, now)
+        const due = !was?.alerted && now - at >= after && (!sent || now - sent >= every)
+        if (due || at !== was?.at || sent !== wasSent) {
+            const lost: LoginLoss = { at, origin: login.origin, user: login.user, ...((due || was?.alerted) && { alerted: true }) }
+            await localSet({ login_lost: lost, login_alert_at: due ? now : sent })
+        }
+        return due ? login : null
     })
 }
 // When the poller next asks the site whose session this is, per API key. Tabs signed in
@@ -225,8 +317,21 @@ export async function getOptions(): Promise<Options> {
     const stored = await syncGet<Partial<Options>>('options', {})
     return { ...DEFAULT_OPTIONS, ...stored }
 }
-export function setOptions(options: Options): Promise<void> {
-    return syncSet({ options })
+// Change some options in one queued read-modify-write. Only the background writes them:
+// the options page asks by message, so a change made as its tab closes still gets saved.
+// A value an option can't take is left out.
+export function changeOptions(changes: Partial<Options>): Promise<Options> {
+    return locked('options', async () => {
+        const { interval, watchButtons, notifyMode } = changes
+        const next: Options = {
+            ...(await getOptions()),
+            ...(isInterval(interval) && { interval }),
+            ...(typeof watchButtons === 'boolean' && { watchButtons }),
+            ...(notifyMode && NOTIFY_MODES.includes(notifyMode) && { notifyMode }),
+        }
+        await syncSet({ options: next })
+        return next
+    })
 }
 
 // --- own items (your authored posts/comments) ---
@@ -244,8 +349,8 @@ export function updateOwnItems(fn: (map: Record<string, OwnItem>) => Record<stri
 // Record a post or comment captured at post time (gives us its text/title up front).
 // A page reports your post or comment the moment you make it (inject.ts), so a real
 // report is fresh and well-formed. Any script on the page can send one too, and items
-// dated ahead would push your real ones out of the list (trimOwnItems keeps the newest
-// MAX_OWN), so a report that isn't is dropped.
+// dated ahead would push real ones that no check has read yet out of the list (trimOwnItems
+// keeps the newest MAX_OWN), so a report that isn't is dropped.
 export const OWN_REPORT_WINDOW_MS = 60 * 60 * 1000
 export function isFreshOwnReport(
     c: Pick<OwnItem, 'id' | 'uuid' | 'type' | 'created' | 'title' | 'text'>,
@@ -282,10 +387,19 @@ export function addOwnItem(
 }
 
 export function trimOwnItems(map: Record<string, OwnItem>): Record<string, OwnItem> {
-    const entries = Object.values(map).sort((a, b) => b.created - a.created)
-    const trimmed: Record<string, OwnItem> = {}
-    for (const e of entries.slice(0, MAX_OWN)) trimmed[String(e.id)] = e
-    return trimmed
+    const newest = Object.values(map).sort((a, b) => b.created - a.created)
+    return Object.fromEntries(newestOfEach(newest).map(i => [String(i.id), i]))
+}
+// The first MAX_OWN of each account's in a list, so one that posts a lot never pushes out
+// another one's. Those not noted with an account have room of their own too.
+function newestOfEach<T extends { account?: string }>(newest: T[]): T[] {
+    const kept = new Map<string, number>()
+    return newest.filter(i => {
+        const whose = (i.account || '').toLowerCase()
+        const n = (kept.get(whose) || 0) + 1
+        kept.set(whose, n)
+        return n <= MAX_OWN
+    })
 }
 
 // --- other items (someone else's posts/comments the user chose to watch) ---
@@ -495,11 +609,20 @@ export function addRemovedRecord(rec: RemovedRecord): Promise<void> {
     return locked('removed', async () => {
         const map = await getRemoved()
         map[String(rec.id)] = rec
-        const entries = Object.values(map).sort((a, b) => b.observed_utc - a.observed_utc)
-        const trimmed: Record<string, RemovedRecord> = {}
-        for (const e of entries.slice(0, MAX_REMOVED)) trimmed[String(e.id)] = e
-        await localSet({ removed: trimmed })
+        await localSet({ removed: capRemoved(map) })
     })
+}
+// The time a removal goes by: when it was found. One a read of older pages found was
+// removed at some unknown time before that, so it goes by when it was posted.
+export const foundTime = (r: Pick<RemovedRecord, 'backfill' | 'created' | 'observed_utc'>): number =>
+    r.backfill && r.created ? r.created : r.observed_utc
+// The newest of yours, as many as your items that are followed, and the newest MAX_REMOVED
+// of what you watch, so a busy community never pushes yours out.
+function capRemoved(map: Record<string, RemovedRecord>): Record<string, RemovedRecord> {
+    const newest = Object.values(map).sort((a, b) => foundTime(b) - foundTime(a))
+    const yours = newestOfEach(newest.filter(r => r.source !== 'other'))
+    const watched = newest.filter(r => r.source === 'other').slice(0, MAX_REMOVED)
+    return Object.fromEntries([...yours, ...watched].map(r => [String(r.id), r]))
 }
 // A watched item's removal record that still has its words, or isn't yet marked
 // deleted: what forgetDeletedWords has left to do once its author deletes the item
@@ -528,7 +651,9 @@ export function forgetDeletedWords(ids: number[]): Promise<void> {
 }
 export function markAllRemovedSeen(): Promise<void> {
     return updateRemoved(map => {
-        for (const k of Object.keys(map)) map[k].unseen = false
+        const unseen = Object.values(map).filter(r => r.unseen)
+        for (const r of unseen) r.unseen = false
+        return unseen.length > 0
     })
 }
 export async function getUnseenCount(): Promise<number> {
@@ -573,16 +698,25 @@ export function markReapproved(id: number, ts: number): Promise<void> {
         r.unseen = true
     })
 }
-// Keep each removed record's removal_source at what the site reports now: fills it in
-// for records that lack it (older ones, or ones first detected via blanked content), and
-// follows a change, such as a "…Pending" source once the review is settled.
-export function fillRemovedSources(sources: Record<string, string>): Promise<void> {
-    if (Object.keys(sources).length === 0) return Promise.resolve()
+// Keep the removed records at what your profile says now. Each one's removal_source: fills
+// it in for records that lack it (older ones, or ones first detected via blanked content),
+// and follows a change, such as a "…Pending" source once the review is settled. And whose
+// each one is.
+export function fillRemoved(
+    items: Array<{ id: number; is_removed: boolean; removal_source: string; account?: string }>,
+): Promise<void> {
+    if (items.length === 0) return Promise.resolve()
     return updateRemoved(map => {
         let changed = false
-        for (const [id, src] of Object.entries(sources)) {
-            if (src && map[id] && map[id].removal_source !== src) {
-                map[id].removal_source = src
+        for (const i of items) {
+            const r = map[String(i.id)]
+            if (!r) continue
+            if (i.is_removed && i.removal_source && r.removal_source !== i.removal_source) {
+                r.removal_source = i.removal_source
+                changed = true
+            }
+            if (i.account && r.source !== 'other' && r.account !== i.account) {
+                r.account = i.account
                 changed = true
             }
         }
@@ -611,19 +745,21 @@ export async function unrecordRemoval(id: number): Promise<void> {
             t.is_removed = false
             t.removal_count = 0
             t.recorded = false
+            t.still_public = true
         }
         return tracked
     })
 }
-// ids of your own removed COMMENTS whose text we never captured, newest first —
+// ids of this account's removed COMMENTS whose text we never captured, newest first —
 // candidates for author-view recovery via the authenticated comment/thread endpoint.
 // Posts get their title/body from the profile feed directly, and other people's
-// records can't be recovered that way (it blanks their removed content), so both are
-// left out, as is a record that has used up its tries.
-export async function getRemovedMissingTextIds(limit = 10): Promise<number[]> {
+// records, or another account's of yours, can't be recovered that way (it blanks their
+// removed content), so all of those are left out, as is a record that has used up its tries.
+export async function getRemovedMissingTextIds(user: string, limit = 10): Promise<number[]> {
     const map = await getRemoved()
     return Object.values(map)
-        .filter(r => r.type !== 'post' && !r.text && r.source !== 'other' && (r.text_attempts || 0) < MAX_TEXT_ATTEMPTS)
+        .filter(r => r.type !== 'post' && !r.text && r.source !== 'other' && isAccounts(r, user))
+        .filter(r => (r.text_attempts || 0) < MAX_TEXT_ATTEMPTS)
         .sort((a, b) => b.observed_utc - a.observed_utc)
         .slice(0, limit)
         .map(r => r.id)
@@ -788,11 +924,20 @@ export function markBackfilled(user: string): Promise<void> {
         await localSet({ backfilled_users: m })
     })
 }
+// A check of your own posts and comments finished, so the site answered
 export function setLastCheck(ts: number): Promise<void> {
-    return localSet({ last_check: ts })
+    return locked('last_check', () => localSet({ last_check: ts, no_answer_since: 0 }))
 }
 export function getLastCheck(): Promise<number> {
     return localGet<number>('last_check', 0)
+}
+// The site didn't answer a check: since when, for the popup. The first try of a run
+// counts, unless the clock was set back since.
+export function noteNoAnswer(now = Date.now()): Promise<void> {
+    return locked('last_check', async () => {
+        const since = await localGet<number>('no_answer_since', 0)
+        if (!since || since > now) await localSet({ no_answer_since: now })
+    })
 }
 // last time the alarm actually fired — used by the alarm watchdog
 export function setLastAlarm(ts: number): Promise<void> {
@@ -804,30 +949,35 @@ export function getLastAlarm(): Promise<number> {
 
 // --- the personal archive's settings (archive-*.ts) ---
 // Kept in this browser only, apart from the synced options. Only the background
-// writes them, under its lock: the options page and the popup ask by message, and
+// writes them, under its lock: the options and welcome pages ask by message, and
 // read them here. resetAt is when it was last turned off or cleared, so a batch read
-// before then is refused. answered: the popup's invite was answered, or the switch
-// was changed anywhere, so the invite isn't shown again.
+// before then is refused.
+//
+// Copies are kept 30 days for whoever turns them on from 0.0.11 on (the user, 12-21).
+// Versions before kept them 7, and stored that 7 whether or not it was picked. Copies
+// that are on, or were, keep the days they had, and turning them on again starts at 30
+// unless the days were picked: `picked`, noted from 0.0.11 on, or a 30 or 90 from before.
 export const ARCHIVE_SETTINGS_KEY = 'personal_archive'
 export interface ArchiveSettings {
     on: boolean
     days: number
     resetAt: number
-    answered: boolean
+    picked: boolean
 }
+const daysFromNow = (days: number) => (days === ARCHIVE_DAYS_BEFORE ? ARCHIVE_DEFAULT_DAYS : days)
 export const archiveSettingsOf = (stored: unknown): ArchiveSettings => {
     const s = (stored && typeof stored === 'object' ? stored : {}) as Record<string, unknown>
-    return {
-        on: s.on === true,
-        days: ARCHIVE_DAYS.includes(s.days as number) ? (s.days as number) : ARCHIVE_DEFAULT_DAYS,
-        resetAt: Number(s.resetAt) || 0,
-        answered: s.answered === true,
-    }
+    const on = s.on === true
+    const resetAt = Number(s.resetAt) || 0
+    const picked = s.picked === true
+    const days = ARCHIVE_DAYS.includes(s.days as number) ? (s.days as number) : ARCHIVE_DAYS_BEFORE
+    // never on: no copies to keep to the days they had
+    return { on, days: on || resetAt || picked ? days : daysFromNow(days), resetAt, picked }
 }
 export const getArchiveSettings = async (): Promise<ArchiveSettings> =>
     archiveSettingsOf(await localGet<unknown>(ARCHIVE_SETTINGS_KEY, null))
 export function setArchiveSettings(
-    changes: { on?: boolean; days?: number; answered?: true; cleared?: true },
+    changes: { on?: boolean; days?: number; cleared?: true },
     now = Date.now(),
 ): Promise<ArchiveSettings> {
     return locked(ARCHIVE_SETTINGS_KEY, async () => {
@@ -836,8 +986,8 @@ export function setArchiveSettings(
         const next = archiveSettingsOf({
             ...was,
             ...(changes.on !== undefined && { on: changes.on }),
-            ...(changes.days !== undefined && { days: changes.days }),
-            ...((changes.on !== undefined || changes.answered) && { answered: true }),
+            ...(changes.on && !was.on && !was.picked && { days: daysFromNow(was.days) }),
+            ...(changes.days !== undefined && { days: changes.days, picked: true }),
             ...(off && { resetAt: now }),
         })
         await localSet({ [ARCHIVE_SETTINGS_KEY]: next })

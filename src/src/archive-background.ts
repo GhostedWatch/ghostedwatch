@@ -398,7 +398,6 @@ const extensionPageMessage = async (action: unknown, request: any) => {
         const changes = {
             ...(typeof request?.on === 'boolean' && { on: request.on as boolean }),
             ...(ARCHIVE_DAYS.includes(request?.days) && { days: request.days as number }),
-            ...(request?.answered === true && { answered: true as const }),
         }
         const next = await inTurn(async () => {
             const written = await setArchiveSettings(changes)

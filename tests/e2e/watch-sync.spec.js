@@ -93,7 +93,7 @@ test('turning Watch buttons off in Options takes them off an open page, and on p
     const page = await openThread(context)
     const options = await context.newPage()
     await options.goto(`chrome-extension://${extensionId}/src/options.html`)
-    const toggle = options.getByRole('switch', { name: 'Show Watch buttons in-page' })
+    const toggle = options.getByRole('switch', { name: 'Watch buttons on posts and comments' })
     await expect(toggle).toHaveAttribute('aria-checked', 'true')
 
     await toggle.click()

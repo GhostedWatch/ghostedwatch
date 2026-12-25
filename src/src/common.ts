@@ -7,9 +7,13 @@ const ACTION_API = __BUILT_FOR__ === 'chrome' ? 'action' : 'browserAction'
 
 // The check interval the options allow: whole minutes, 1 to 60. Anything else (an
 // empty box, a typo, a stray stored value) becomes the nearest allowed value, or 1.
+export const INTERVAL_MIN = 1
+export const INTERVAL_MAX = 60
 export function clampInterval(minutes: number): number {
-    return Math.max(1, Math.min(60, Math.round(minutes) || 1))
+    return Math.max(INTERVAL_MIN, Math.min(INTERVAL_MAX, Math.round(minutes) || INTERVAL_MIN))
 }
+export const isInterval = (minutes: unknown): minutes is number =>
+    Number.isInteger(minutes) && (minutes as number) >= INTERVAL_MIN && (minutes as number) <= INTERVAL_MAX
 
 export function setAlarm(periodInMinutes: number): void {
     api.alarms.clear(ALARM_NAME)
@@ -26,14 +30,13 @@ export function setUnseenBadge(count: number): void {
     }
 }
 
-export function setWarningBadge(errorStatus?: string): void {
+export function setWarningBadge(): void {
     try {
         const a = (api as any)[ACTION_API]
-        a.setBadgeText({ text: '!' })
         a.setBadgeBackgroundColor({ color: '#ffcc00' })
-        if (errorStatus) api.storage.local.set({ error_status: errorStatus })
+        a.setBadgeText({ text: '!' })
     } catch {
-        /* ignored */
+        /* action API unavailable in some contexts */
     }
 }
 
